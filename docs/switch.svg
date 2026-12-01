@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 260" width="1200" height="260" role="img" aria-label="claude-roster automatic account switch flow">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1020"/>
+      <stop offset="1" stop-color="#121a2f"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="260" rx="18" fill="url(#bg2)"/>
+  <text x="48" y="52" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#e5e7eb">How switching works</text>
+  <text x="1152" y="52" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#64748b">turn boundary · no lost answer</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+    <rect x="48" y="86" width="236" height="104" rx="12" fill="#1a1220" stroke="#7f1d1d" stroke-width="1.5"/>
+    <text x="68" y="118" font-size="16" fill="#fca5a5">primary</text>
+    <text x="68" y="146" font-size="14" fill="#e5e7eb">7d 100%</text>
+    <text x="68" y="170" font-size="13" fill="#ef4444">limit hit</text>
+
+    <rect x="330" y="86" width="236" height="104" rx="12" fill="#1c1608" stroke="#78350f" stroke-width="1.5"/>
+    <text x="350" y="118" font-size="16" fill="#fbbf24">cooldown</text>
+    <text x="350" y="146" font-size="14" fill="#e5e7eb">resets 12h</text>
+    <text x="350" y="170" font-size="13" fill="#f59e0b">wait out the window</text>
+
+    <rect x="612" y="86" width="236" height="104" rx="12" fill="#081a1f" stroke="#155e75" stroke-width="1.5"/>
+    <text x="632" y="118" font-size="16" fill="#67e8f9">pick backup</text>
+    <text x="632" y="146" font-size="14" fill="#e5e7eb">lowest usage</text>
+    <text x="632" y="170" font-size="13" fill="#22d3ee">5h 8% · 7d 10%</text>
+
+    <rect x="894" y="86" width="258" height="104" rx="12" fill="#08170f" stroke="#166534" stroke-width="1.5"/>
+    <text x="914" y="118" font-size="16" fill="#86efac">resume</text>
+    <text x="914" y="146" font-size="14" fill="#e5e7eb">same transcript</text>
+    <text x="914" y="170" font-size="13" fill="#22c55e">same conversation + tools</text>
+
+    <line x1="284" y1="138" x2="330" y2="138" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+    <line x1="566" y1="138" x2="612" y2="138" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+    <line x1="848" y1="138" x2="894" y2="138" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <text x="600" y="226" text-anchor="middle" font-size="13" fill="#64748b">StopFailure / Notification rate_limit  →  cooldown  →  next account  →  claude --resume &lt;transcript&gt;</text>
+  </g>
+</svg>

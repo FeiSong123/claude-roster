@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" width="1200" height="380" role="img" aria-label="claude-roster limits panel">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1020"/>
+      <stop offset="1" stop-color="#121a2f"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22c55e"/>
+      <stop offset="1" stop-color="#4ade80"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="380" rx="18" fill="url(#bg)"/>
+  <rect x="32" y="26" width="1136" height="326" rx="14" fill="#0f172a" stroke="#1f2937" stroke-width="1.5"/>
+
+  <path d="M32 40 a14 14 0 0 1 14 -14 h1108 a14 14 0 0 1 14 14 v26 h-1136 z" fill="#111827"/>
+  <circle cx="58" cy="45" r="6" fill="#ef4444"/>
+  <circle cx="78" cy="45" r="6" fill="#f59e0b"/>
+  <circle cx="98" cy="45" r="6" fill="#22c55e"/>
+  <text x="124" y="50" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#94a3b8">claude-roster limits</text>
+  <text x="1040" y="50" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#64748b">auto-switch · 4 accounts</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">
+    <text x="60" y="96" fill="#64748b">#</text>
+    <text x="92" y="96" fill="#64748b">account</text>
+    <text x="300" y="96" fill="#64748b">plan</text>
+    <text x="400" y="96" fill="#64748b">5h</text>
+    <text x="580" y="96" fill="#64748b">reset</text>
+    <text x="720" y="96" fill="#64748b">7d</text>
+    <text x="900" y="96" fill="#64748b">reset</text>
+    <text x="1010" y="96" fill="#64748b">status</text>
+  </g>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">
+    <rect x="48" y="112" width="1104" height="38" rx="8" fill="#111827" opacity="0.55"/>
+    <text x="60" y="137" fill="#64748b">1</text>
+    <text x="92" y="137" fill="#e5e7eb">primary</text>
+    <text x="300" y="137" fill="#94a3b8">Pro</text>
+    <g>
+      <rect x="400" y="126" width="12" height="12" rx="3" fill="#22c55e"/>
+      <rect x="415" y="126" width="12" height="12" rx="3" fill="#22c55e"/>
+      <rect x="430" y="126" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="445" y="126" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="460" y="126" width="12" height="12" rx="3" fill="#1e293b"/>
+    </g>
+    <text x="486" y="137" fill="#e5e7eb">42%</text>
+    <text x="580" y="137" fill="#94a3b8">1h12m</text>
+    <g>
+      <rect x="720" y="126" width="12" height="12" rx="3" fill="#22c55e"/>
+      <rect x="735" y="126" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="750" y="126" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="765" y="126" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="780" y="126" width="12" height="12" rx="3" fill="#1e293b"/>
+    </g>
+    <text x="806" y="137" fill="#e5e7eb">18%</text>
+    <text x="900" y="137" fill="#94a3b8">6d3h</text>
+    <circle cx="1016" cy="132" r="4" fill="#22c55e"/>
+    <text x="1030" y="137" fill="#4ade80">active</text>
+
+    <text x="60" y="175" fill="#64748b">2</text>
+    <text x="92" y="175" fill="#e5e7eb">backup</text>
+    <text x="300" y="175" fill="#94a3b8">Pro</text>
+    <g>
+      <rect x="400" y="164" width="12" height="12" rx="3" fill="#f59e0b"/>
+      <rect x="415" y="164" width="12" height="12" rx="3" fill="#f59e0b"/>
+      <rect x="430" y="164" width="12" height="12" rx="3" fill="#f59e0b"/>
+      <rect x="445" y="164" width="12" height="12" rx="3" fill="#f59e0b"/>
+      <rect x="460" y="164" width="12" height="12" rx="3" fill="#1e293b"/>
+    </g>
+    <text x="486" y="175" fill="#e5e7eb">86%</text>
+    <text x="580" y="175" fill="#94a3b8">12m</text>
+    <g>
+      <rect x="720" y="164" width="12" height="12" rx="3" fill="#facc15"/>
+      <rect x="735" y="164" width="12" height="12" rx="3" fill="#facc15"/>
+      <rect x="750" y="164" width="12" height="12" rx="3" fill="#facc15"/>
+      <rect x="765" y="164" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="780" y="164" width="12" height="12" rx="3" fill="#1e293b"/>
+    </g>
+    <text x="806" y="175" fill="#e5e7eb">64%</text>
+    <text x="900" y="175" fill="#94a3b8">2d4h</text>
+    <circle cx="1016" cy="170" r="4" fill="#f59e0b"/>
+    <text x="1030" y="175" fill="#fbbf24">cooldown</text>
+
+    <rect x="48" y="192" width="1104" height="38" rx="8" fill="#111827" opacity="0.55"/>
+    <text x="60" y="217" fill="#64748b">3</text>
+    <text x="92" y="217" fill="#e5e7eb">work</text>
+    <text x="300" y="217" fill="#94a3b8">Pro</text>
+    <g>
+      <rect x="400" y="206" width="12" height="12" rx="3" fill="#22c55e"/>
+      <rect x="415" y="206" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="430" y="206" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="445" y="206" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="460" y="206" width="12" height="12" rx="3" fill="#1e293b"/>
+    </g>
+    <text x="486" y="217" fill="#e5e7eb">12%</text>
+    <text x="580" y="217" fill="#94a3b8">4h</text>
+    <g>
+      <rect x="720" y="206" width="12" height="12" rx="3" fill="#22c55e"/>
+      <rect x="735" y="206" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="750" y="206" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="765" y="206" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="780" y="206" width="12" height="12" rx="3" fill="#1e293b"/>
+    </g>
+    <text x="806" y="217" fill="#e5e7eb">6%</text>
+    <text x="900" y="217" fill="#94a3b8">5d</text>
+    <circle cx="1016" cy="212" r="4" fill="#64748b"/>
+    <text x="1030" y="217" fill="#94a3b8">standby</text>
+
+    <rect x="48" y="230" width="1104" height="38" rx="8" fill="#111827" opacity="0.55"/>
+    <text x="60" y="255" fill="#64748b">4</text>
+    <text x="92" y="255" fill="#e5e7eb">personal</text>
+    <text x="300" y="255" fill="#94a3b8">Pro</text>
+    <g>
+      <rect x="400" y="244" width="12" height="12" rx="3" fill="#22c55e"/>
+      <rect x="415" y="244" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="430" y="244" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="445" y="244" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="460" y="244" width="12" height="12" rx="3" fill="#1e293b"/>
+    </g>
+    <text x="486" y="255" fill="#e5e7eb">8%</text>
+    <text x="580" y="255" fill="#94a3b8">3h</text>
+    <g>
+      <rect x="720" y="244" width="12" height="12" rx="3" fill="#22c55e"/>
+      <rect x="735" y="244" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="750" y="244" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="765" y="244" width="12" height="12" rx="3" fill="#1e293b"/>
+      <rect x="780" y="244" width="12" height="12" rx="3" fill="#1e293b"/>
+    </g>
+    <text x="806" y="255" fill="#e5e7eb">4%</text>
+    <text x="900" y="255" fill="#94a3b8">6d</text>
+    <circle cx="1016" cy="250" r="4" fill="#64748b"/>
+    <text x="1030" y="255" fill="#94a3b8">standby</text>
+  </g>
+
+  <rect x="48" y="288" width="1104" height="44" rx="10" fill="#0b1220" stroke="#1e293b" stroke-width="1"/>
+  <text x="66" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#e5e7eb">backup · Pro</text>
+  <text x="196" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#475569">│</text>
+  <text x="214" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#94a3b8">5h</text>
+  <text x="244" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#f59e0b">███▱▱</text>
+  <text x="308" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#e5e7eb">86%</text>
+  <text x="352" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#64748b">↻12m</text>
+  <text x="410" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#475569">│</text>
+  <text x="428" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#94a3b8">7d</text>
+  <text x="458" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#facc15">███▱▱</text>
+  <text x="522" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#e5e7eb">64%</text>
+  <text x="566" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#64748b">↻2d4h</text>
+  <text x="1088" y="315" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#334155">statusline</text>
+</svg>

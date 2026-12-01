@@ -1,0 +1,40 @@
+{
+  "name": "claude-roster",
+  "version": "0.1.0",
+  "description": "Multi-account roster and automatic failover supervisor for Claude Code official subscriptions",
+  "author": "claude-roster contributors",
+  "homepage": "https://github.com/FeiSong123/claude-roster#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FeiSong123/claude-roster.git"
+  },
+  "bugs": {
+    "url": "https://github.com/FeiSong123/claude-roster/issues"
+  },
+  "type": "module",
+  "bin": {
+    "claude-roster": "claude-roster.mjs"
+  },
+  "files": [
+    "claude-roster.mjs",
+    "claude-roster-hook.mjs",
+    "claude-roster-statusline.mjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "claude",
+    "claude-code",
+    "multi-account",
+    "subscription",
+    "failover",
+    "roster"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/cli.test.mjs"
+  }
+}

@@ -1,0 +1,151 @@
+#!/usr/bin/env node
+// claude-roster statusline — account prefix + plan + 5h/7d usage.
+// Node-only so it works on macOS, Linux, and Windows.
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+let data;
+try {
+  data = JSON.parse(readFileSync(0, 'utf8'));
+} catch {
+  process.exit(0);
+}
+
+const limits = data.rate_limits || {};
+let five = limits.five_hour?.used_percentage;
+let week = limits.seven_day?.used_percentage;
+let fiveReset = limits.five_hour?.resets_at;
+let weekReset = limits.seven_day?.resets_at;
+
+const account = process.env.CLAUDE_ROSTER_ACCOUNT_NAME;
+const root = process.env.CLAUDE_ROSTER_ROOT || join(homedir(), '.claude-roster');
+const eventDir = process.env.CLAUDE_ROSTER_EVENT_DIR;
+
+let lang = String(process.env.CLAUDE_ROSTER_LANG || '').toLowerCase();
+if (!['zh', 'en'].includes(lang)) {
+  const locale = String(process.env.LC_ALL || process.env.LANG || '').toLowerCase();
+  lang = locale.startsWith('zh') ? 'zh' : 'en';
+}
+const text = {
+  zh: { usage: '用量 …', signedOut: '未登录' },
+  en: { usage: 'usage …', signedOut: 'signed out' },
+}[lang];
+
+const isNum = value => typeof value === 'number' && Number.isFinite(value);
+const paint = (code, value) => (process.env.NO_COLOR ? String(value) : `\x1b[${code}m${value}\x1b[0m`);
+
+function writePrivate(path, value) {
+  const directory = dirname(path);
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const tmp = join(directory, `.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  writeFileSync(tmp, value, { mode: 0o600 });
+  try { chmodSync(tmp, 0o600); } catch { /* Windows */ }
+  renameSync(tmp, path);
+}
+
+function readJson(path, fallback) {
+  try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return fallback; }
+}
+
+function resetIn(epoch) {
+  const ts = Number(epoch);
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  const sec = ts - Math.floor(Date.now() / 1000);
+  if (sec <= 0) return 'now';
+  if (sec < 3600) return `${Math.floor(sec / 60)}m`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h${Math.floor((sec % 3600) / 60)}m`;
+  return `${Math.floor(sec / 86400)}d${Math.floor((sec % 86400) / 3600)}h`;
+}
+
+function bar(pct, width = 5) {
+  const filled = Math.max(0, Math.min(width, Math.round(pct / 100 * width)));
+  return '█'.repeat(filled) + '░'.repeat(width - filled);
+}
+
+function colorFor(pct) {
+  if (pct >= 90) return '1;31';
+  if (pct >= 75) return '31';
+  if (pct >= 50) return '33';
+  return '32';
+}
+
+function segment(label, pct, resetAt) {
+  if (!isNum(pct)) return null;
+  let value = `${label} ${paint(colorFor(pct), bar(pct))} ${Math.round(pct)}%`;
+  const remaining = resetIn(resetAt);
+  if (remaining) value += ` ${paint('2', `↻${remaining}`)}`;
+  return value;
+}
+
+const usagePath = account ? join(root, 'usage', `${account}.json`) : null;
+const cached = usagePath ? readJson(usagePath, {}) : {};
+const accountInfo = account ? readJson(join(root, 'accounts-info.json'), {})?.[account] || {} : {};
+const curFive = five;
+const curWeek = week;
+
+if (!isNum(five) && isNum(cached.five_hour)) {
+  five = cached.five_hour;
+  fiveReset = cached.five_hour_reset_at;
+}
+if (!isNum(week) && isNum(cached.seven_day)) {
+  week = cached.seven_day;
+  weekReset = cached.seven_day_reset_at;
+}
+
+// Only refresh with values Claude Code actually reported. Writing nulls here
+// would wipe the last good usage and make a new session look empty.
+if (usagePath && (isNum(curFive) || isNum(curWeek))) {
+  const usage = { ...cached };
+  if (isNum(curFive)) {
+    usage.five_hour = curFive;
+    usage.five_hour_reset_at = fiveReset;
+  }
+  if (isNum(curWeek)) {
+    usage.seven_day = curWeek;
+    usage.seven_day_reset_at = weekReset;
+  }
+  usage.session_id = data.session_id;
+  usage.transcript_path = data.transcript_path;
+  usage.updated_at = Date.now();
+  try { writePrivate(usagePath, JSON.stringify(usage)); } catch { /* cache only */ }
+}
+
+const segments = [
+  segment('5h', five, fiveReset),
+  segment('7d', week, weekReset),
+].filter(Boolean);
+
+const displayName = accountInfo.prefix || accountInfo.email || account || 'pool';
+let plan = accountInfo.planLabel || '';
+if (accountInfo.loggedIn === false) {
+  plan = plan ? `${plan} · ${text.signedOut}` : text.signedOut;
+}
+let line = paint('1;36', displayName + (plan ? ` · ${plan}` : ''));
+line += paint('2', ' │ ') + (segments.length ? segments.join(paint('2', ' │ ')) : paint('2', text.usage));
+process.stdout.write(line + '\n');
+
+let threshold = Number(process.env.CLAUDE_ROSTER_THRESHOLD || 90);
+if (!Number.isFinite(threshold)) threshold = 90;
+let weekly = Number(process.env.CLAUDE_ROSTER_WEEKLY_THRESHOLD || threshold);
+if (!Number.isFinite(weekly)) weekly = threshold;
+
+const crossed = (isNum(curFive) && curFive >= threshold) || (isNum(curWeek) && curWeek >= weekly);
+if (eventDir && crossed) {
+  const event = {
+    kind: 'usage',
+    five_hour: curFive,
+    seven_day: curWeek,
+    five_hour_reset_at: fiveReset,
+    seven_day_reset_at: weekReset,
+    session_id: data.session_id,
+    transcript_path: data.transcript_path,
+    account,
+  };
+  try {
+    mkdirSync(eventDir, { recursive: true, mode: 0o700 });
+    const tmp = join(eventDir, `.event-${process.pid}-${Date.now()}.json`);
+    writeFileSync(tmp, JSON.stringify(event), { mode: 0o600 });
+    renameSync(tmp, join(eventDir, 'event-usage.json'));
+  } catch { /* event only */ }
+}
