@@ -333,6 +333,14 @@ exec "$CLAUDE_ROSTER_CLAUDE_BIN" "$@"
     assert.equal(aliasStatus.decision, 'block');
     assert.match(aliasStatus.reason, /claude-roster/);
 
+    // Bare /roster is the compact overview, not a wall of help text.
+    result = runSession('/roster', env);
+    assert.equal(result.status, 0, result.stderr);
+    const bareStatus = JSON.parse(result.stdout);
+    assert.equal(bareStatus.decision, 'block');
+    assert.match(bareStatus.reason, /a/);
+    assert.doesNotMatch(bareStatus.reason, /in-session commands|help --all/);
+
     result = runSession('/roster help', env);
     assert.equal(result.status, 0, result.stderr);
     const shortHelp = JSON.parse(result.stdout);

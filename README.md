@@ -80,7 +80,7 @@ Inside a roster-started session, these are answered locally by a `UserPromptSubm
 not spend a model turn:
 
 ```
-/roster                 current account, plan, 5h/7d, reset
+/roster                 accounts, plan, 5h/7d, reset
 /roster accounts        all accounts and quota
 /roster switch <name>   continue this conversation on <name>
 ```

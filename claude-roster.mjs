@@ -180,7 +180,8 @@ function runSessionHook() {
       return output || `exit ${result.status ?? 'unknown'}`;
     };
 
-    const sub = (parts.shift() || 'help').toLowerCase();
+    const bare = parts.length === 0;
+    const sub = (parts.shift() || (bare ? 'status' : 'help')).toLowerCase();
     const configDir = process.env.CLAUDE_CONFIG_DIR || '';
     const account = process.env.CLAUDE_ROSTER_ACCOUNT_NAME ||
       (/[\\/]accounts[\\/]([^\\/]+)$/.exec(configDir)?.[1] || '');
@@ -219,11 +220,11 @@ Short aliases: /roster-status, /roster-limits, /roster-usage, /roster-dashboard,
         /roster-switch <账号>`);
       if (parts.includes('--all')) { block(help); return; }
       block(t(`claude-roster in-session
-  /roster              current account + quota
+  /roster              accounts + quota overview
   /roster accounts     all accounts and quota
   /roster switch X     continue this conversation on X
   /roster help --all   advanced commands`, `claude-roster 会话内
-  /roster              当前账号 + 额度
+  /roster              账号 + 额度概览
   /roster accounts     所有账号和额度
   /roster switch 账号  把当前对话切到该账号
   /roster help --all   高级命令`));
