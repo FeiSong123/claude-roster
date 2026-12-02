@@ -59,9 +59,9 @@ claude-roster --resume                           # current account's session pic
 ```bash
 claude-roster login [--browser]       # sign in; named after the email prefix
 claude-roster login <name>            # re-authenticate an existing account
-claude-roster accounts                # list accounts
-claude-roster status [--brief]        # email, plan, 5h/7d, cooldown
-claude-roster limits                  # quota table
+claude-roster accounts                # accounts, quota, cooldown
+claude-roster accounts --brief        # names and emails only
+claude-roster status [--brief]        # legacy one-line status
 claude-roster usage [--in-use] [--account NAME]
 claude-roster dashboard [--once] [--interval 5]
 claude-roster stats [--days 7]
@@ -80,11 +80,14 @@ Inside a roster-started session, these are answered locally by a `UserPromptSubm
 not spend a model turn:
 
 ```
-/roster  /roster status  /roster limits  /roster usage
-/roster dashboard  /roster stats  /roster doctor  /roster fix
-/roster accounts  /roster login <name>  /roster login code [name] <code>
-/roster switch <name>
+/roster                 current account, plan, 5h/7d, reset
+/roster accounts        all accounts and quota
+/roster switch <name>   continue this conversation on <name>
 ```
+
+Advanced commands are deliberately not in the default surface: `/roster help --all` lists the
+rest (`usage`, `dashboard`, `stats`, `login`, `doctor`, `fix`), and so does
+`claude-roster help --all` on the CLI.
 
 ## How switching works
 

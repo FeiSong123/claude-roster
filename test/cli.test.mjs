@@ -145,8 +145,8 @@ test('claude-roster smoke', async t => {
 
     result = run(['accounts'], env);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /1\. a — a@example\.com/);
-    assert.match(result.stdout, /2\. b — b@example\.com/);
+    assert.match(result.stdout, /1\s+a\s+Pro/);
+    assert.match(result.stdout, /2\s+b\s+Pro/);
 
     result = run(['list'], env);
     assert.equal(result.status, 1);
@@ -291,7 +291,7 @@ test('claude-roster smoke', async t => {
     assert.equal(result.status, 0, result.stderr);
     const poolList = JSON.parse(result.stdout);
     assert.equal(poolList.decision, 'block');
-    assert.match(poolList.reason, /1\. a — a@example\.com/);
+    assert.match(poolList.reason, /1\s+a\s+Pro/);
 
     // Login must bypass a wrapper that could force its own browser/profile.
     const wrapperLog = join(dir, 'wrapper.log');
@@ -332,6 +332,18 @@ exec "$CLAUDE_ROSTER_CLAUDE_BIN" "$@"
     const aliasStatus = JSON.parse(result.stdout);
     assert.equal(aliasStatus.decision, 'block');
     assert.match(aliasStatus.reason, /claude-roster/);
+
+    result = runSession('/roster help', env);
+    assert.equal(result.status, 0, result.stderr);
+    const shortHelp = JSON.parse(result.stdout);
+    assert.match(shortHelp.reason, /\/roster switch/);
+    assert.match(shortHelp.reason, /help --all/);
+    assert.doesNotMatch(shortHelp.reason, /\/roster dashboard/);
+
+    result = runSession('/roster help --all', env);
+    assert.equal(result.status, 0, result.stderr);
+    const fullHelp = JSON.parse(result.stdout);
+    assert.match(fullHelp.reason, /\/roster dashboard/);
 
     // The old /pool namespace now belongs to other tools: pass it through.
     result = runSession('/pool status', env);
@@ -379,8 +391,8 @@ test('login names accounts after the email prefix', async () => {
 
     result = run(['accounts'], env);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /1\. work — work@example\.com/);
-    assert.match(result.stdout, /2\. work-2 — work@other\.com/);
+    assert.match(result.stdout, /1\s+work\s+Pro/);
+    assert.match(result.stdout, /2\s+work-2\s+Pro/);
 
     result = run(['setup', 'x'], env);
     assert.equal(result.status, 1);
@@ -389,11 +401,24 @@ test('login names accounts after the email prefix', async () => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /'add' was removed.*login/);
 
+    result = run(['accounts', '--brief'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /1\. work —/);
+    assert.match(result.stdout, /2\. work-2 —/);
+
+    // Progressive disclosure: the default help is the short path; advanced
+    // commands live behind `help --all`.
     result = run(['--help'], env);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /each name is the email prefix/);
+    assert.match(result.stdout, /named after the email prefix/);
     assert.match(result.stdout, /not a limit bypass/);
-    assert.doesNotMatch(result.stdout, /--from|add work|=primary/);
+    assert.match(result.stdout, /help --all/);
+    assert.doesNotMatch(result.stdout, /Diagnostics|dashboard \[--once\]|--from|add work|=primary/);
+
+    result = run(['help', '--all'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Diagnostics/);
+    assert.match(result.stdout, /sessions \[--json\]/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

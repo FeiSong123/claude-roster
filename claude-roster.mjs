@@ -217,7 +217,16 @@ Short aliases: /roster-status, /roster-limits, /roster-usage, /roster-dashboard,
 短别名：/roster-status、/roster-limits、/roster-usage、/roster-dashboard、
         /roster-stats、/roster-doctor、/roster-fix、/roster-login、
         /roster-switch <账号>`);
-      block(help);
+      if (parts.includes('--all')) { block(help); return; }
+      block(t(`claude-roster in-session
+  /roster              current account + quota
+  /roster accounts     all accounts and quota
+  /roster switch X     continue this conversation on X
+  /roster help --all   advanced commands`, `claude-roster 会话内
+  /roster              当前账号 + 额度
+  /roster accounts     所有账号和额度
+  /roster switch 账号  把当前对话切到该账号
+  /roster help --all   高级命令`));
       return;
     }
     if (sub === 'status') { block(runCli(['status', '--brief', '--cached'])); return; }
@@ -1688,7 +1697,7 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
     }
     process.exit(code ?? (signal ? 1 : 0));
   });
-} else if (cmd === 'accounts') {
+} else if (cmd === 'accounts' && (process.argv.slice(3).includes('--brief') || process.argv.slice(3).includes('--paths'))) {
   const info = readAccountsInfo();
   const showPaths = process.argv.slice(3).includes('--paths');
   const list = configuredAccounts();
@@ -1763,9 +1772,12 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
       await new Promise(resolve => child.on('exit', resolve));
     }
   }
-} else if (cmd === 'limits') {
+} else if (cmd === 'limits' || cmd === 'accounts') {
   ensureLauncher();
-  const names = accounts();
+  const names = cmd === 'accounts' ? configuredAccounts() : accounts();
+  if (!names.length) {
+    console.log(t(`No accounts yet. Run ${prog} login — the account is named after your email prefix.`, `还没有账号。运行 ${prog} login —— 账号会自动用邮箱前缀命名。`));
+  } else {
   const state = readState();
   const cached = process.argv.slice(3).includes('--cached');
   const results = cached
@@ -1809,6 +1821,7 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
   if (authRows.length) console.log(t(`\n! sign-in expired: ${authRows.join(', ')}; run claude-roster login <account>`, `\n! 登录已失效：${authRows.join('，')}；运行 claude-roster login <账号>`));
   const cooled = names.filter(name => Number(state.accounts?.[name]?.cooldown_until || 0) > Date.now()).length;
   if (cooled) console.log(t(`\n${cooled}/${names.length} accounts cooling down`, `\n${cooled}/${names.length} 个账号在冷却中`));
+  }
 } else if (cmd === 'dashboard') {
   const args = process.argv.slice(3);
   const json = args.includes('--json');
@@ -2601,7 +2614,8 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
   }, 10 * 60 * 1000);
   start();
 } else {
-  console.log(t(`${prog} — multi-account roster for Claude official subscriptions
+  const showAllHelp = process.argv.slice(2).includes('--all');
+  const fullHelp = t(`${prog} — multi-account roster for Claude official subscriptions
 
 Start:
   ${prog}                        auto-switch session (default)
@@ -2683,6 +2697,31 @@ Single account without the roster: ~/bin/claude-official.sh`, `${prog} — 官�
 声明: 本工具是账号管理器，不是解除额度限制的手段。只在你自己拥有的订阅之间轮换，
 不会创建、共享或延长任何订阅；请遵守 Anthropic 的服务条款。
 
-固定单账号、不走 pool: ~/bin/claude-official.sh`));
+固定单账号、不走 pool: ~/bin/claude-official.sh`);
+  if (showAllHelp) {
+    console.log(fullHelp);
+  } else {
+    console.log(t(`${prog} — your own Claude subscriptions, one continuous session
+
+  ${prog}                        start; switches accounts when one hits a limit
+  ${prog} login                  add an account (named after the email prefix)
+  ${prog} accounts               accounts, quota, cooldown
+  ${prog} --account alice --resume <id|path>   pin an account or resume
+
+In a session: /roster status · /roster switch <name> · /roster help
+
+Advanced commands, flags, and environment: ${prog} help --all
+Scope: account manager, not a limit bypass; only your own subscriptions.`, `${prog} — 用你自己的多个订阅，保持一个会话不断
+
+  ${prog}                        启动；额度用尽时自动换账号
+  ${prog} login                  添加账号（自动用邮箱前缀命名）
+  ${prog} accounts               账号、额度、冷却
+  ${prog} --account alice --resume <id|path>   指定账号或续会话
+
+会话内：/roster status · /roster switch <账号> · /roster help
+
+高级命令、参数和环境变量：${prog} help --all
+声明：账号管理器，不是解除额度限制；只在你自己的订阅之间轮换。`));
+  }
   if (cmd && cmd !== 'help' && cmd !== '--help') process.exitCode = 1;
 }
