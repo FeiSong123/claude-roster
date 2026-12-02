@@ -131,7 +131,11 @@ let weekly = Number(process.env.CLAUDE_ROSTER_WEEKLY_THRESHOLD || threshold);
 if (!Number.isFinite(weekly)) weekly = threshold;
 
 const crossed = (isNum(curFive) && curFive >= threshold) || (isNum(curWeek) && curWeek >= weekly);
-if (eventDir && crossed) {
+// A background fork inherits the foreground event dir. Its usage belongs to a
+// different account, so forwarding it would poison the supervisor's cache for
+// whichever account it is currently using.
+const isBackground = process.env.CLAUDE_CODE_SESSION_KIND === 'bg' || process.env.CLAUDE_BG_BACKEND === 'daemon';
+if (eventDir && crossed && !isBackground) {
   const event = {
     kind: 'usage',
     five_hour: curFive,

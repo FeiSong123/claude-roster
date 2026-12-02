@@ -26,8 +26,16 @@ process.stdin.on('data', chunk => {
 });
 process.stdin.on('end', () => {
   const file = join(dir, `event-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+  let payload = input;
   try {
-    writeFileSync(file, input, { mode: 0o600 });
+    const event = JSON.parse(input);
+    if (event && typeof event === 'object' && !Array.isArray(event)) {
+      event._claude_roster_account = process.env.CLAUDE_ROSTER_ACCOUNT_NAME || '';
+      payload = JSON.stringify(event);
+    }
+  } catch { /* keep the raw payload */ }
+  try {
+    writeFileSync(file, payload, { mode: 0o600 });
   } catch {
     // A failed event must never break Claude Code.
   }

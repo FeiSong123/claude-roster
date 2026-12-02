@@ -2361,6 +2361,12 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
       try { event = JSON.parse(readFileSync(path, 'utf8')); } catch { continue; }
       rmSync(path, { force: true });
 
+      // Events from a different account (for example a background fork that
+      // inherited this supervisor's event dir) must not be attributed to the
+      // account currently in use.
+      const sourceAccount = event._claude_roster_account || (event.kind === 'usage' ? event.account : '');
+      if (sourceAccount && currentName && sourceAccount !== currentName) continue;
+
       if (event.kind === 'usage') {
         if (currentName) {
           const usage = {
