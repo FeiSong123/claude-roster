@@ -32,32 +32,37 @@ npm install -g claude-roster
 ## Quick start
 
 ```bash
-claude-roster setup primary backup   # create two slots + hooks (no login)
-claude-roster login primary          # official OAuth; prints URL, no browser popup
-claude-roster login backup
-claude-roster                        # start; switches automatically
+claude-roster add work personal   # create account slots + hooks (no login)
+claude-roster login work          # official OAuth; prints URL, no browser popup
+claude-roster login personal
+claude-roster                    # start; uses whichever account has quota
 ```
 
-`primary` and `backup` are just names you choose — use `work`, `personal`, an email prefix, etc.
+All accounts live in one flat pool — `work`, `personal`, `team`, an email prefix; there is no
+primary or backup role. The supervisor simply picks the account with the most remaining quota.
 `prepare` is optional: it pre-trusts the current project so the first switch does not stop on a
 “trust this folder” prompt.
 
 ## Usage
 
 ```bash
-claude-roster [--account NAME] [claude args...]  # new session; fails over automatically
+claude-roster [--from NAME] [claude args...]     # new session; fails over automatically
 claude-roster --resume <id|path>                 # resume a session
 claude-roster --resume-last                      # resume the last roster session
 claude-roster --resume                           # current account's session picker
 ```
 
+`--from work` only chooses the starting account; automatic failover still applies. `--account`
+is an accepted alias.
+
 <details>
 <summary>All commands</summary>
 
 ```bash
-claude-roster setup [names...]        # create slots / guided wizard
+claude-roster add <names...>          # create account slots (no login)
+claude-roster setup [names...]        # same, plus guided wizard when run alone
 claude-roster login [--browser] <name>
-claude-roster list
+claude-roster accounts                # list slots (alias: list)
 claude-roster status [--brief]        # email, plan, 5h/7d, cooldown
 claude-roster limits                  # quota table
 claude-roster usage [--in-use] [--account EMAIL]
@@ -161,14 +166,27 @@ References: [claude-pool](https://github.com/Kbastwad19/claude-pool),
 
 </details>
 
+## Scope and disclaimer
+
+`claude-roster` is an **account manager**, not a limit bypass. It makes your own subscriptions
+easier to use by rotating a session between them when one hits its 5-hour or weekly window, so you
+spend less time waiting at a limit screen. It does not create, share, extend, or circumvent
+subscription limits, and it does not modify Claude Code.
+
+- Use only accounts **you own**. Sharing an account with other people is not supported.
+- Anthropic's terms of service apply to every account you add. You are responsible for complying
+  with them.
+- The project is not affiliated with, endorsed by, or supported by Anthropic.
+- The usage endpoint it reads is undocumented and may change without notice.
+
 ## Limitations
 
 - The usage endpoint is undocumented and may rate-limit; cached values are used instead.
 - Per-model limits (e.g. Opus weekly) are not visible to the statusline; failover still reacts to
   limit errors.
 - Windows core is implemented but not CI-tested; `panes`/tmux is Unix-only.
-- Multiple accounts are for your own devices. Do not share an account with other people.
-- Not affiliated with Anthropic; use of multiple subscriptions is your responsibility.
+- Automatic switching depends on the limit events Claude Code emits; a silent stall is handled at
+  the next turn boundary, not instantly.
 
 ## License
 
@@ -179,7 +197,9 @@ MIT
 ## 中文速览
 
 - 安装：`npm i -g claude-roster`，或 `npx -y claude-roster@latest`
-- `primary` / `backup` 只是账号名，可任意命名
-- `setup` 建槽 + 装 hook（不登录）；`login` 跑官方 OAuth（打印 URL）
-- `claude-roster` 新会话；`claude-roster --resume <id|路径>` 续会话
-- 会话内：`/roster status`、`/roster limits`、`/roster usage`、`/roster login <账号>`
+- `add work personal` 建账号槽；账号是扁平池，名字只是标签，没有主号/备用号
+- `login` 跑官方 OAuth（打印 URL，不自动弹浏览器）
+- `claude-roster` 新会话并自动切换；`--from work` 指定起始账号
+- `claude-roster --resume <id|路径>` 续会话；`accounts` 列出账号
+- 会话内：`/roster status`、`/roster limits`、`/roster usage`、`/roster switch <账号>`
+- 声明：本工具是账号管理器，不是解除额度限制的手段，只在你自己的订阅之间轮换

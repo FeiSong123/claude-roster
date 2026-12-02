@@ -15,7 +15,7 @@
 
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
     <rect x="48" y="86" width="236" height="104" rx="12" fill="#1a1220" stroke="#7f1d1d" stroke-width="1.5"/>
-    <text x="68" y="118" font-size="16" fill="#fca5a5">primary</text>
+    <text x="68" y="118" font-size="16" fill="#fca5a5">work</text>
     <text x="68" y="146" font-size="14" fill="#e5e7eb">7d 100%</text>
     <text x="68" y="170" font-size="13" fill="#ef4444">limit hit</text>
 
@@ -25,7 +25,7 @@
     <text x="350" y="170" font-size="13" fill="#f59e0b">wait out the window</text>
 
     <rect x="612" y="86" width="236" height="104" rx="12" fill="#081a1f" stroke="#155e75" stroke-width="1.5"/>
-    <text x="632" y="118" font-size="16" fill="#67e8f9">pick backup</text>
+    <text x="632" y="118" font-size="16" fill="#67e8f9">next account</text>
     <text x="632" y="146" font-size="14" fill="#e5e7eb">lowest usage</text>
     <text x="632" y="170" font-size="13" fill="#22d3ee">5h 8% · 7d 10%</text>
 

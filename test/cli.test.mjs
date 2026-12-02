@@ -255,7 +255,7 @@ test('claude-roster smoke', async t => {
     assert.equal(result.status, 0, result.stderr);
     const poolList = JSON.parse(result.stdout);
     assert.equal(poolList.decision, 'block');
-    assert.match(poolList.reason, /1\. smoke@example\.com/);
+    assert.match(poolList.reason, /1\. a — smoke@example\.com/);
 
     // Login must bypass a wrapper that could force its own browser/profile.
     const wrapperLog = join(dir, 'wrapper.log');
@@ -318,6 +318,33 @@ exec "$CLAUDE_ROSTER_CLAUDE_BIN" "$@"
     result = runSession('please explain this file', env);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), '');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('flat-pool aliases: add creates slots, accounts lists them', async () => {
+  const { dir, env } = makeEnv();
+  try {
+    let result = run(['accounts'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /No accounts yet/);
+    assert.match(result.stdout, /add work personal/);
+
+    result = run(['add', 'work', 'personal'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts.json'), 'utf8')), ['work', 'personal']);
+
+    result = run(['accounts'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /1\. work — not signed in/);
+    assert.match(result.stdout, /2\. personal — not signed in/);
+
+    result = run(['--help'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /no primary\/backup/);
+    assert.match(result.stdout, /not a limit bypass/);
+    assert.doesNotMatch(result.stdout, /=primary/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

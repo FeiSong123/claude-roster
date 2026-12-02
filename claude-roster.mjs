@@ -96,7 +96,7 @@ const lastSessionDir = join(root, 'last-session');
 const usageDir = join(root, 'usage');
 const logDir = join(root, 'logs');
 const logFile = join(logDir, 'pool.log');
-const commandNames = new Set(['setup', 'login', 'list', 'limits', 'status', 'usage', 'run', 'sessions', 'panes', 'adopt', 'doctor', 'prepare', 'dashboard', 'stats', 'log', 'session', 'help', '--help']);
+const commandNames = new Set(['setup', 'add', 'login', 'list', 'accounts', 'limits', 'status', 'usage', 'run', 'sessions', 'panes', 'adopt', 'doctor', 'prepare', 'dashboard', 'stats', 'log', 'session', 'help', '--help']);
 const sessionHookMode = process.argv[2] === '__session-hook';
 const cmd = sessionHookMode ? '__session-hook' : (commandNames.has(process.argv[2]) ? process.argv[2] : 'run');
 const forwardedArgs = cmd === 'run' && process.argv[2] === 'run' ? process.argv.slice(3) : process.argv.slice(2);
@@ -355,12 +355,12 @@ Log: ${logFile}`,
       block(t(
 `To switch now:
   1. /exit
-  2. ${prog} --account ${target} --resume ${transcript}
+  2. ${prog} --from ${target} --resume ${transcript}
 
 The same conversation continues from the exact transcript.`,
 `现在切到 ${target}：
   1. /exit
-  2. ${prog} --account ${target} --resume ${transcript}
+  2. ${prog} --from ${target} --resume ${transcript}
 
 同一个会话会从准确的 transcript 继续。`));
       return;
@@ -400,7 +400,7 @@ function configuredAccounts() {
 }
 function accounts() {
   const names = configuredAccounts();
-  if (!names.length) fail(t(`Run ${prog} setup <name> first`, `先运行 ${prog} setup 账号名1 账号名2`));
+  if (!names.length) fail(t(`Add accounts first: ${prog} add work personal`, `先创建账号: ${prog} add work personal`));
   return names;
 }
 function profile(name) { return join(root, 'accounts', name); }
@@ -1591,9 +1591,9 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
 安装后，使用该配置的任意 Claude Code 会话都能用 /roster*，
 不再局限于 ${prog} 启动的账号会话。`));
   }
-} else if (cmd === 'setup') {
+} else if (cmd === 'setup' || cmd === 'add') {
   const args = process.argv.slice(3);
-  const wizard = !args.length && process.stdin.isTTY;
+  const wizard = cmd === 'setup' && !args.length && process.stdin.isTTY;
   let incoming = args;
   const ask = async question => {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -1608,10 +1608,10 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
       const known = existing.map(name => accountAlias(name));
       console.log(t(`Existing accounts: ${known.join(', ')}`, `已有账号: ${known.join(', ')}`));
     }
-    const answer = await ask(t('Account names (space or comma separated, e.g. primary backup; empty keeps existing): ', '账号名（空格或逗号分隔，例如 primary backup；留空保留现有账号）: '));
+    const answer = await ask(t('Account names (space or comma separated, e.g. work personal; empty keeps existing): ', '账号名（空格或逗号分隔，例如 work personal；留空保留现有账号）: '));
     incoming = answer.split(/[\s,]+/).filter(Boolean);
   } else if (!incoming.length) {
-    fail(t(`Usage: ${prog} setup <name>... (letters/digits/._-, not starting with a dot; an email prefix works well)`, `用法: ${prog} setup 账号名... (字母/数字/._-，不能以点开头；建议用邮箱前缀)`));
+    fail(t(`Usage: ${prog} ${cmd} <name>... (letters/digits/._-, not starting with a dot; an email prefix works well)`, `用法: ${prog} ${cmd} 账号名... (字母/数字/._-，不能以点开头；建议用邮箱前缀)`));
   }
   if (incoming.some(n => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(n))) {
     fail(t(`Usage: ${prog} setup <name>... (letters/digits/._-, not starting with a dot; an email prefix works well)`, `用法: ${prog} setup 账号名... (字母/数字/._-，不能以点开头；建议用邮箱前缀)`));
@@ -1709,15 +1709,19 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
     }
     process.exit(code ?? (signal ? 1 : 0));
   });
-} else if (cmd === 'list') {
+} else if (cmd === 'list' || cmd === 'accounts') {
   const info = readAccountsInfo();
   const showPaths = process.argv.slice(3).includes('--paths');
-  accounts().forEach((name, i) => {
+  const list = configuredAccounts();
+  if (!list.length) {
+    console.log(t(`No accounts yet. Add some: ${prog} add work personal`, `还没有账号。先创建账号槽: ${prog} add work personal`));
+  }
+  list.forEach((name, i) => {
     const meta = info[name] || {};
-    const label = meta.email
+    const detail = meta.email
       ? `${meta.email}${meta.planLabel ? ` (${meta.planLabel})` : ''}`
-      : name;
-    console.log(`${i + 1}. ${label}${showPaths ? ` — ${profile(name)}` : ''}`);
+      : t('not signed in', '未登录');
+    console.log(`${i + 1}. ${name} — ${detail}${showPaths ? ` — ${profile(name)}` : ''}`);
   });
 } else if (cmd === 'status') {
   ensureLauncher();
@@ -2271,9 +2275,9 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
   const claudeArgs = [...forwardedArgs];
 
   let preferred = process.env.CLAUDE_ROSTER_ACCOUNT || null;
-  const accountFlag = claudeArgs.findIndex(arg => arg === '--account' || arg === '-a');
+  const accountFlag = claudeArgs.findIndex(arg => arg === '--account' || arg === '-a' || arg === '--from');
   if (accountFlag !== -1) {
-    if (!claudeArgs[accountFlag + 1] || claudeArgs[accountFlag + 1].startsWith('-')) fail(t('--account needs an account name', '--account 需要一个账号名'));
+    if (!claudeArgs[accountFlag + 1] || claudeArgs[accountFlag + 1].startsWith('-')) fail(t('--from needs an account name', '--from 需要一个账号名'));
     preferred = claudeArgs[accountFlag + 1];
     claudeArgs.splice(accountFlag, 2);
   }
@@ -2616,26 +2620,26 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
 
 Start:
   ${prog}                        auto-switch session (default)
-  ${prog} --account primary ...     start from primary, still fails over
+  ${prog} --from work ...        start from a specific account; still fails over
   ${prog} --resume <id|path>     resume a specific session
   ${prog} --resume-last          resume the most recent roster session
   ${prog} --resume               current account's session picker
 
-Accounts:
-  ${prog} setup primary backup
+Accounts (flat pool; names are free-form labels, no primary/backup):
+  ${prog} add work personal      create account slots (no login)
   ${prog} login [--browser] <name>
-  ${prog} list
+  ${prog} accounts               list accounts (alias: list)
   ${prog} status [--brief]       email / plan / usage / cooldown
   ${prog} limits                 quota table (account / 5h / 7d / reset / state)
   ${prog} dashboard [--once] [--interval 5] [--json]  live quota view
   ${prog} usage [--in-use] [--account EMAIL] [--quiet] [--json] [--max-age seconds]
   ${prog} usage --in-use --print-accounts
-  ${prog} stats [--days 7] [--account primary] [--json]  token telemetry
+  ${prog} stats [--days 7] [--account EMAIL] [--json]  token telemetry
 
 Sessions:
   ${prog} sessions [--json] [-n N] [--all] [--cwd PATH]
   ${prog} panes [--json] [--all]  tmux Claude panes -> transcripts
-  ${prog} adopt <id|jsonl> [--account primary]
+  ${prog} adopt <id|jsonl> [--account EMAIL]
   ${prog} prepare [cwd]          pre-trust/onboarding for all accounts
   ${prog} session install|remove [--config DIR]  /roster in any Claude session
 
@@ -2644,36 +2648,39 @@ Diagnostics:
   ${prog} log [-n N] [--json]
 
 Environment:
-  CLAUDE_ROSTER_ACCOUNT=primary
+  CLAUDE_ROSTER_ACCOUNT=work
   CLAUDE_ROSTER_STRATEGY=best|priority|weekly-first
   CLAUDE_ROSTER_THRESHOLD=90
   CLAUDE_ROSTER_WEEKLY_THRESHOLD=90
   CLAUDE_ROSTER_LANG=en|zh
 
+Scope: this is an account manager, not a limit bypass. It only rotates among your own
+subscriptions and never creates, shares, or extends one. Follow Anthropic's terms.
+
 Single account without the roster: ~/bin/claude-official.sh`, `${prog} — 官方 Claude 多账号池
 
 启动:
   ${prog}                        自动切换启动（默认）
-  ${prog} --account primary ...     从 primary 开始，仍会自动 failover
+  ${prog} --from work ...        从指定账号开始，仍会自动 failover
   ${prog} --resume <id|path>     续指定会话
   ${prog} --resume-last          续最近一次 roster 会话（精确 transcript）
   ${prog} --resume               打开当前账号的会话选择器
 
-账号:
-  ${prog} setup primary backup
+账号（扁平池；账号名只是标签，没有主号/备用号之分）:
+  ${prog} add work personal      创建账号槽（不登录）
   ${prog} login [--browser] <账号名>
-  ${prog} list
+  ${prog} accounts               列出账号（别名: list）
   ${prog} status [--brief]       邮箱/订阅/用量/冷却
   ${prog} limits                 配额表（账号/5h/7d/reset/状态）
   ${prog} dashboard [--once] [--interval 5] [--json]  实时配额看板
   ${prog} usage [--in-use] [--account 邮箱] [--quiet] [--json] [--max-age 秒]  刷新用量
   ${prog} usage --in-use --print-accounts  只列出在用账号
-  ${prog} stats [--days 7] [--account primary] [--json]  token 用量统计
+  ${prog} stats [--days 7] [--account 邮箱] [--json]  token 用量统计
 
 会话:
   ${prog} sessions [--json] [-n N] [--all] [--cwd PATH]
   ${prog} panes [--json] [--all]  tmux 中运行中的 Claude → 会话路径
-  ${prog} adopt <id|jsonl> [--account primary]
+  ${prog} adopt <id|jsonl> [--account 邮箱]
   ${prog} prepare [cwd]          预置所有账号的 trust/onboarding（切号不弹窗）
 
 诊断:
@@ -2681,12 +2688,15 @@ Single account without the roster: ~/bin/claude-official.sh`, `${prog} — 官�
   ${prog} log [-n N] [--json]
 
 环境变量:
-  CLAUDE_ROSTER_ACCOUNT=primary           起始账号
+  CLAUDE_ROSTER_ACCOUNT=work          起始账号
   CLAUDE_ROSTER_STRATEGY=best|priority|weekly-first
   CLAUDE_ROSTER_THRESHOLD=90           5h 切走阈值
   CLAUDE_ROSTER_WEEKLY_THRESHOLD=90    7d 切走阈值
   CLAUDE_ROSTER_LANG=en|zh             界面语言
   CLAUDE_ROSTER_BLOCK_COLOR=cyan|blue|green|gray|off  /roster block text
+
+声明: 本工具是账号管理器，不是解除额度限制的手段。只在你自己拥有的订阅之间轮换，
+不会创建、共享或延长任何订阅；请遵守 Anthropic 的服务条款。
 
 固定单账号、不走 pool: ~/bin/claude-official.sh`));
   if (cmd && cmd !== 'help' && cmd !== '--help') process.exitCode = 1;
