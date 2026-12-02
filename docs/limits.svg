@@ -34,7 +34,7 @@
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">
     <rect x="48" y="112" width="1104" height="38" rx="8" fill="#111827" opacity="0.55"/>
     <text x="60" y="137" fill="#64748b">1</text>
-    <text x="92" y="137" fill="#e5e7eb">work</text>
+    <text x="92" y="137" fill="#e5e7eb">alice</text>
     <text x="300" y="137" fill="#94a3b8">Pro</text>
     <g>
       <rect x="400" y="126" width="12" height="12" rx="3" fill="#22c55e"/>
@@ -58,7 +58,7 @@
     <text x="1030" y="137" fill="#4ade80">active</text>
 
     <text x="60" y="175" fill="#64748b">2</text>
-    <text x="92" y="175" fill="#e5e7eb">personal</text>
+    <text x="92" y="175" fill="#e5e7eb">bob</text>
     <text x="300" y="175" fill="#94a3b8">Pro</text>
     <g>
       <rect x="400" y="164" width="12" height="12" rx="3" fill="#f59e0b"/>
@@ -83,7 +83,7 @@
 
     <rect x="48" y="192" width="1104" height="38" rx="8" fill="#111827" opacity="0.55"/>
     <text x="60" y="217" fill="#64748b">3</text>
-    <text x="92" y="217" fill="#e5e7eb">team</text>
+    <text x="92" y="217" fill="#e5e7eb">carol</text>
     <text x="300" y="217" fill="#94a3b8">Pro</text>
     <g>
       <rect x="400" y="206" width="12" height="12" rx="3" fill="#22c55e"/>
@@ -108,7 +108,7 @@
 
     <rect x="48" y="230" width="1104" height="38" rx="8" fill="#111827" opacity="0.55"/>
     <text x="60" y="255" fill="#64748b">4</text>
-    <text x="92" y="255" fill="#e5e7eb">lab</text>
+    <text x="92" y="255" fill="#e5e7eb">dave</text>
     <text x="300" y="255" fill="#94a3b8">Pro</text>
     <g>
       <rect x="400" y="244" width="12" height="12" rx="3" fill="#22c55e"/>
@@ -133,7 +133,7 @@
   </g>
 
   <rect x="48" y="288" width="1104" height="44" rx="10" fill="#0b1220" stroke="#1e293b" stroke-width="1"/>
-  <text x="66" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#e5e7eb">personal · Pro</text>
+  <text x="66" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#e5e7eb">bob · Pro</text>
   <text x="196" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#475569">│</text>
   <text x="214" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#94a3b8">5h</text>
   <text x="244" y="315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#f59e0b">███▱▱</text>

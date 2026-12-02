@@ -25,7 +25,9 @@ case "$1" in
       IFS= read -r code
       echo "CODE: $code"
     else
-      echo '{"loggedIn":true,"authMethod":"claude.ai","email":"smoke@example.com","planTier":"pro","subscriptionType":"pro"}'
+      email="\${FAKE_EMAIL:-}"
+      [ -n "$email" ] || email="$(basename "\${CLAUDE_CONFIG_DIR:-unknown}")@example.com"
+      echo "{\\"loggedIn\\":true,\\"authMethod\\":\\"claude.ai\\",\\"email\\":\\"$email\\",\\"planTier\\":\\"pro\\",\\"subscriptionType\\":\\"pro\\"}"
     fi
     ;;
 esac
@@ -105,7 +107,7 @@ if (url.endsWith('/v1/oauth/token')) {
   const previousPath = env.PATH || process.env.PATH || '';
   env.PATH = `${bin}:${previousPath}`;
   try {
-    let result = run(['setup', 'a'], env);
+    let result = run(['login'], { ...env, FAKE_EMAIL: 'a@example.com' });
     assert.equal(result.status, 0, result.stderr);
     const accountDir = join(env.CLAUDE_ROSTER_ROOT, 'accounts', 'a');
     writeFileSync(join(accountDir, '.claude-roster-oauth.json'), JSON.stringify({
@@ -134,15 +136,21 @@ if (url.endsWith('/v1/oauth/token')) {
 test('claude-roster smoke', async t => {
   const { dir, env } = makeEnv();
   try {
-    let result = run(['setup', 'a', 'b'], env);
+    let result = run(['login'], { ...env, FAKE_EMAIL: 'a@example.com' });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /a, b/);
+    assert.match(result.stdout, /Signed in a — a@example\.com/);
+    result = run(['login'], { ...env, FAKE_EMAIL: 'b@example.com' });
+    assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts.json'), 'utf8')), ['a', 'b']);
 
-    result = run(['list'], env);
+    result = run(['accounts'], env);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /1\. a/);
-    assert.match(result.stdout, /2\. b/);
+    assert.match(result.stdout, /1\. a — a@example\.com/);
+    assert.match(result.stdout, /2\. b — b@example\.com/);
+
+    result = run(['list'], env);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /'list' was removed.*accounts/);
 
     result = run(['doctor', '--fix'], env);
     assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -181,12 +189,12 @@ test('claude-roster smoke', async t => {
       assert.equal(readdirSync(eventDir).length, 1);
     }
 
-    // Email/prefix aliases work without the internal proN-style ID.
-    result = run(['login', 'smoke@example.com'], env);
+    // The account name is the email prefix; re-login by name works.
+    result = run(['login', 'a'], env);
     assert.equal(result.status, 0, result.stderr);
     assert.ok(settings.hooks?.UserPromptSubmit?.[0]?.hooks?.[0]?.args?.includes('__session-hook'));
     assert.ok(String(settings.statusLine?.command || '').includes('claude-roster-statusline.mjs'));
-    for (const file of ['roster.md', 'roster-status.md', 'roster-dashboard.md', 'roster-stats.md', 'roster-doctor.md', 'roster-fix.md', 'roster-list.md', 'roster-add.md', 'roster-login.md', 'roster-use.md']) {
+    for (const file of ['roster.md', 'roster-status.md', 'roster-dashboard.md', 'roster-stats.md', 'roster-doctor.md', 'roster-fix.md', 'roster-accounts.md', 'roster-login.md', 'roster-switch.md']) {
       assert.ok(existsSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts', 'a', 'commands', file)), file);
     }
 
@@ -212,7 +220,7 @@ test('claude-roster smoke', async t => {
     result = run(['dashboard', '--once'], env);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /claude-roster dashboard/);
-    assert.match(result.stdout, /cornell|smoke/);
+    assert.match(result.stdout, /1\s+a\s+Pro/);
 
     const transcriptDir = join(env.CLAUDE_ROSTER_ROOT, 'accounts', 'a', 'projects', '-tmp-project');
     mkdirSync(transcriptDir, { recursive: true });
@@ -251,11 +259,11 @@ test('claude-roster smoke', async t => {
     assert.equal(poolDashboard.decision, 'block');
     assert.match(poolDashboard.reason, /claude-roster dashboard/);
 
-    result = runSession('/roster list', env);
+    result = runSession('/roster accounts', env);
     assert.equal(result.status, 0, result.stderr);
     const poolList = JSON.parse(result.stdout);
     assert.equal(poolList.decision, 'block');
-    assert.match(poolList.reason, /1\. a — smoke@example\.com/);
+    assert.match(poolList.reason, /1\. a — a@example\.com/);
 
     // Login must bypass a wrapper that could force its own browser/profile.
     const wrapperLog = join(dir, 'wrapper.log');
@@ -272,17 +280,17 @@ exec "$CLAUDE_ROSTER_CLAUDE_BIN" "$@"
     assert.ok(!existsSync(wrapperLog), 'login must not go through the session wrapper');
     const poolLogin = JSON.parse(result.stdout);
     assert.equal(poolLogin.decision, 'block');
-    assert.match(poolLogin.reason, /Login started for smoke/);
+    assert.match(poolLogin.reason, /Login started for a/);
     assert.match(poolLogin.reason, /https:\/\/claude\.ai\/oauth\/authorize/);
     const loginLog = readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'logs', 'login-a.log'), 'utf8');
-    assert.match(loginLog, /auth login --email smoke@example\.com/);
+    assert.match(loginLog, /auth login --email a@example\.com/);
     assert.match(loginLog, /no-browser-bin/);
 
-    result = runSession('/roster login code smoke abc#def', env);
+    result = runSession('/roster login code a abc#def', env);
     assert.equal(result.status, 0, result.stderr);
     const codeResult = JSON.parse(result.stdout);
     assert.equal(codeResult.decision, 'block');
-    assert.match(codeResult.reason, /Code submitted for smoke/);
+    assert.match(codeResult.reason, /Code submitted for a/);
     let afterCode = '';
     for (let i = 0; i < 30; i++) {
       afterCode = readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'logs', 'login-a.log'), 'utf8');
@@ -291,7 +299,7 @@ exec "$CLAUDE_ROSTER_CLAUDE_BIN" "$@"
     }
     assert.match(afterCode, /CODE: abc#def/);
 
-    result = runSession('/claude-roster status', env);
+    result = runSession('/roster status', env);
     assert.equal(result.status, 0, result.stderr);
     const aliasStatus = JSON.parse(result.stdout);
     assert.equal(aliasStatus.decision, 'block');
@@ -323,28 +331,41 @@ exec "$CLAUDE_ROSTER_CLAUDE_BIN" "$@"
   }
 });
 
-test('flat-pool aliases: add creates slots, accounts lists them', async () => {
+test('login names accounts after the email prefix', async () => {
   const { dir, env } = makeEnv();
   try {
     let result = run(['accounts'], env);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /No accounts yet/);
-    assert.match(result.stdout, /add work personal/);
+    assert.match(result.stdout, /claude-roster login/);
 
-    result = run(['add', 'work', 'personal'], env);
+    result = run(['login'], { ...env, FAKE_EMAIL: 'work@example.com' });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts.json'), 'utf8')), ['work', 'personal']);
+    assert.match(result.stdout, /Signed in work — work@example\.com/);
+
+    // Same prefix from a different address gets a suffix instead of overwriting.
+    result = run(['login'], { ...env, FAKE_EMAIL: 'work@other.com' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Signed in work-2 — work@other\.com/);
+    assert.deepEqual(JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts.json'), 'utf8')), ['work', 'work-2']);
 
     result = run(['accounts'], env);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /1\. work — not signed in/);
-    assert.match(result.stdout, /2\. personal — not signed in/);
+    assert.match(result.stdout, /1\. work — work@example\.com/);
+    assert.match(result.stdout, /2\. work-2 — work@other\.com/);
+
+    result = run(['setup', 'x'], env);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /'setup' was removed.*login/);
+    result = run(['add', 'x'], env);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /'add' was removed.*login/);
 
     result = run(['--help'], env);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /no primary\/backup/);
+    assert.match(result.stdout, /each name is the email prefix/);
     assert.match(result.stdout, /not a limit bypass/);
-    assert.doesNotMatch(result.stdout, /=primary/);
+    assert.doesNotMatch(result.stdout, /--from|add work|=primary/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -32,40 +32,37 @@ npm install -g claude-roster
 ## Quick start
 
 ```bash
-claude-roster add work personal   # create account slots + hooks (no login)
-claude-roster login work          # official OAuth; prints URL, no browser popup
-claude-roster login personal
+claude-roster login              # official OAuth; prints URL, no browser popup
+claude-roster login              # repeat for each of your subscriptions
 claude-roster                    # start; uses whichever account has quota
 ```
 
-All accounts live in one flat pool — `work`, `personal`, `team`, an email prefix; there is no
-primary or backup role. The supervisor simply picks the account with the most remaining quota.
-`prepare` is optional: it pre-trusts the current project so the first switch does not stop on a
-“trust this folder” prompt.
+Each login is added automatically and named after the email prefix (`alice@example.com` becomes
+`alice`). All accounts sit in one flat pool; there is no primary or backup role. The supervisor
+picks the account with the most remaining quota. `prepare` is optional: it pre-trusts the current
+project so the first switch does not stop on a “trust this folder” prompt.
 
 ## Usage
 
 ```bash
-claude-roster [--from NAME] [claude args...]     # new session; fails over automatically
+claude-roster [--account NAME] [claude args...]  # new session; fails over automatically
 claude-roster --resume <id|path>                 # resume a session
 claude-roster --resume-last                      # resume the last roster session
 claude-roster --resume                           # current account's session picker
 ```
 
-`--from work` only chooses the starting account; automatic failover still applies. `--account`
-is an accepted alias.
+`--account alice` only chooses the starting account; automatic failover still applies.
 
 <details>
 <summary>All commands</summary>
 
 ```bash
-claude-roster add <names...>          # create account slots (no login)
-claude-roster setup [names...]        # same, plus guided wizard when run alone
-claude-roster login [--browser] <name>
-claude-roster accounts                # list slots (alias: list)
+claude-roster login [--browser]       # sign in; named after the email prefix
+claude-roster login <name>            # re-authenticate an existing account
+claude-roster accounts                # list accounts
 claude-roster status [--brief]        # email, plan, 5h/7d, cooldown
 claude-roster limits                  # quota table
-claude-roster usage [--in-use] [--account EMAIL]
+claude-roster usage [--in-use] [--account NAME]
 claude-roster dashboard [--once] [--interval 5]
 claude-roster stats [--days 7]
 claude-roster sessions | panes | adopt <id|jsonl>
@@ -85,8 +82,8 @@ not spend a model turn:
 ```
 /roster  /roster status  /roster limits  /roster usage
 /roster dashboard  /roster stats  /roster doctor  /roster fix
-/roster list  /roster add <name>  /roster login <name>
-/roster login code [name] <code>  /roster switch <name>
+/roster accounts  /roster login <name>  /roster login code [name] <code>
+/roster switch <name>
 ```
 
 ## How switching works
@@ -197,9 +194,9 @@ MIT
 ## 中文速览
 
 - 安装：`npm i -g claude-roster`，或 `npx -y claude-roster@latest`
-- `add work personal` 建账号槽；账号是扁平池，名字只是标签，没有主号/备用号
-- `login` 跑官方 OAuth（打印 URL，不自动弹浏览器）
-- `claude-roster` 新会话并自动切换；`--from work` 指定起始账号
+- 直接 `login` 跑官方 OAuth（打印 URL，不自动弹浏览器），账号自动用邮箱前缀命名
+- 有几个订阅就 `login` 几次；账号是扁平池，没有主号/备用号
+- `claude-roster` 新会话并自动切换；`--account alice` 指定起始账号
 - `claude-roster --resume <id|路径>` 续会话；`accounts` 列出账号
 - 会话内：`/roster status`、`/roster limits`、`/roster usage`、`/roster switch <账号>`
 - 声明：本工具是账号管理器，不是解除额度限制的手段，只在你自己的订阅之间轮换

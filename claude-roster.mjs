@@ -5,7 +5,7 @@
 // account, picks a usable account, and fails over at turn boundaries by resuming
 // the exact transcript path reported by Claude Code's hooks.
 //
-// Commands: setup | login | list | status | sessions | adopt | doctor | log | run (default)
+// Commands: login | accounts | status | sessions | adopt | doctor | log | run (default)
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
@@ -96,10 +96,18 @@ const lastSessionDir = join(root, 'last-session');
 const usageDir = join(root, 'usage');
 const logDir = join(root, 'logs');
 const logFile = join(logDir, 'pool.log');
-const commandNames = new Set(['setup', 'add', 'login', 'list', 'accounts', 'limits', 'status', 'usage', 'run', 'sessions', 'panes', 'adopt', 'doctor', 'prepare', 'dashboard', 'stats', 'log', 'session', 'help', '--help']);
+const commandNames = new Set(['login', 'accounts', 'limits', 'status', 'usage', 'run', 'sessions', 'panes', 'adopt', 'doctor', 'prepare', 'dashboard', 'stats', 'log', 'session', 'help', '--help']);
 const sessionHookMode = process.argv[2] === '__session-hook';
 const cmd = sessionHookMode ? '__session-hook' : (commandNames.has(process.argv[2]) ? process.argv[2] : 'run');
 const forwardedArgs = cmd === 'run' && process.argv[2] === 'run' ? process.argv.slice(3) : process.argv.slice(2);
+if (!sessionHookMode && ['setup', 'add'].includes(process.argv[2])) {
+  console.error(`claude-roster: '${process.argv[2]}' was removed. Run 'claude-roster login' — the account is named after your email prefix.`);
+  process.exit(1);
+}
+if (!sessionHookMode && process.argv[2] === 'list') {
+  console.error("claude-roster: 'list' was removed. Run 'claude-roster accounts'.");
+  process.exit(1);
+}
 
 // User-facing name. The file keeps its historical name for hooks and active
 // sessions, but every command/help line should say claude-roster.
@@ -129,7 +137,7 @@ function runSessionHook() {
     if (long) {
       parts = (long[1] || '').trim().split(/\s+/).filter(Boolean);
     } else {
-      const match = /^\/(?:claude-roster|roster)-(status|limits|usage|dashboard|dash|stats|doctor|fix|switch|list|accounts|add|login|use)(?:\s+(.*))?$/.exec(prompt);
+      const match = /^\/(?:claude-roster|roster)-(status|limits|usage|dashboard|stats|doctor|fix|switch|accounts|login)(?:\s+(.*))?$/.exec(prompt);
       if (!match) return;
       parts = [match[1], ...(match[2] || '').trim().split(/\s+/).filter(Boolean)];
     }
@@ -187,15 +195,13 @@ function runSessionHook() {
   /roster stats [days]           token telemetry (default 7 days)
   /roster doctor                 health check
   /roster fix                    doctor --fix (hooks/statusline/trust)
-  /roster list                   account list
-  /roster add <account>          create an account and install hooks
-  /roster login <account>        start login; returns URL (no auto browser)
+  /roster accounts               account list
+  /roster login <account>        re-authenticate an account; returns URL
   /roster login code [acct] <c>  submit the pasted OAuth code
-  /roster use <account>          same as switch: print /exit + resume
   /roster switch <account>       print the exact /exit + resume command
 Short aliases: /roster-status, /roster-limits, /roster-usage, /roster-dashboard,
-               /roster-stats, /roster-doctor, /roster-fix, /roster-list,
-               /roster-add, /roster-login, /roster-use, /roster-switch <account>`,
+               /roster-stats, /roster-doctor, /roster-fix, /roster-login,
+               /roster-switch <account>`,
 `claude-roster 会话内命令
   /roster status                 账号 / 等级 / 5h / 7d / 冷却
   /roster limits                 配额表
@@ -204,21 +210,19 @@ Short aliases: /roster-status, /roster-limits, /roster-usage, /roster-dashboard,
   /roster stats [天数]           token 统计（默认 7 天）
   /roster doctor                 健康检查
   /roster fix                    自动修复 hooks/statusline/trust
-  /roster list                   账号列表
-  /roster add <账号>             创建账号并安装 hooks
-  /roster login <账号>           后台准备登录，返回 URL（不自动开浏览器）
+  /roster accounts               账号列表
+  /roster login <账号>           重新登录已有账号，返回 URL（不自动开浏览器）
   /roster login code [账号] <c>  提交手动粘贴的 OAuth code
-  /roster use <账号>             同 switch，打印切号/续会话命令
   /roster switch <账号>          打印 /exit + resume 命令
 短别名：/roster-status、/roster-limits、/roster-usage、/roster-dashboard、
-        /roster-stats、/roster-doctor、/roster-fix、/roster-list、
-        /roster-add、/roster-login、/roster-use、/roster-switch <账号>`);
+        /roster-stats、/roster-doctor、/roster-fix、/roster-login、
+        /roster-switch <账号>`);
       block(help);
       return;
     }
     if (sub === 'status') { block(runCli(['status', '--brief', '--cached'])); return; }
     if (sub === 'limits') { block(runCli(['limits', '--cached'])); return; }
-    if (sub === 'dashboard' || sub === 'dash') { block(runCli(['dashboard', '--once'])); return; }
+    if (sub === 'dashboard') { block(runCli(['dashboard', '--once'])); return; }
     if (sub === 'usage') {
       // Refresh every stale account, not only leased ones: /roster usage is an
       // explicit request, and an idle account may have no live lease.
@@ -233,14 +237,7 @@ Short aliases: /roster-status, /roster-limits, /roster-usage, /roster-dashboard,
     }
     if (sub === 'doctor') { block(runCli(['doctor'], 120_000)); return; }
     if (sub === 'fix') { block(runCli(['doctor', '--fix'], 120_000)); return; }
-    if (sub === 'list' || sub === 'accounts') { block(runCli(['list'])); return; }
-    if (sub === 'add') {
-      const target = parts[0];
-      if (!target) { block(t('Usage: /roster add <account>', '用法：/roster add <账号>')); return; }
-      const output = runCli(['setup', target], 120_000);
-      block(`${output}\n\n${t(`Next: /roster login ${target}`, `下一步：/roster login ${target}`)}`);
-      return;
-    }
+    if (sub === 'accounts') { block(runCli(['accounts'])); return; }
     if (sub === 'login') {
       if (parts[0] === 'code') {
         const rest = parts.slice(1);
@@ -270,12 +267,12 @@ Short aliases: /roster-status, /roster-limits, /roster-usage, /roster-dashboard,
       }
       const target = parts[0];
       if (!target) {
-        block(t('Usage: /roster login <account>  (or /roster login code [account] <code>)', '用法：/roster login <账号>（或 /roster login code [账号] <code>）'));
+        block(t('Usage: /roster login <account>  (or /roster login code [account] <code>). To add a new account, run claude-roster login in a terminal.', '用法：/roster login <账号>（或 /roster login code [账号] <code>）。添加新账号请在终端运行 claude-roster login。'));
         return;
       }
       const name = resolveAccount(target, configuredAccounts());
       if (!name) {
-        block(t(`Unknown account: ${target}\nUse /roster list to see accounts.`, `未知账号：${target}\n用 /roster list 查看账号。`));
+        block(t(`Unknown account: ${target}\nUse /roster accounts to see accounts.`, `未知账号：${target}\n用 /roster accounts 查看账号。`));
         return;
       }
       const labelName = accountAlias(name);
@@ -347,7 +344,7 @@ Log: ${logFile}`,
       }, 1500);
       return;
     }
-    if (sub === 'switch' || sub === 'use') {
+    if (sub === 'switch') {
       const target = parts[0];
       if (!target) { block(t('Usage: /roster switch <account>', '用法：/roster switch <账号>')); return; }
       if (target === account) { block(t(`Already using ${target}.`, `当前就是 ${target}。`)); return; }
@@ -355,12 +352,12 @@ Log: ${logFile}`,
       block(t(
 `To switch now:
   1. /exit
-  2. ${prog} --from ${target} --resume ${transcript}
+  2. ${prog} --account ${target} --resume ${transcript}
 
 The same conversation continues from the exact transcript.`,
 `现在切到 ${target}：
   1. /exit
-  2. ${prog} --from ${target} --resume ${transcript}
+  2. ${prog} --account ${target} --resume ${transcript}
 
 同一个会话会从准确的 transcript 继续。`));
       return;
@@ -400,13 +397,45 @@ function configuredAccounts() {
 }
 function accounts() {
   const names = configuredAccounts();
-  if (!names.length) fail(t(`Add accounts first: ${prog} add work personal`, `先创建账号: ${prog} add work personal`));
+  if (!names.length) fail(t(`No accounts yet. Run ${prog} login.`, `还没有账号。运行 ${prog} login。`));
   return names;
 }
 function profile(name) { return join(root, 'accounts', name); }
 function accountAlias(name) {
   const meta = readAccountsInfo()[name] || {};
   return meta.prefix || meta.email || name;
+}
+function emailPrefix(email) {
+  const local = String(email || '').split('@')[0];
+  const name = local.replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[^A-Za-z0-9]+/, '');
+  return name || 'account';
+}
+function freeAccountName(base) {
+  const names = configuredAccounts();
+  if (!names.includes(base) && !existsSync(profile(base))) return base;
+  let n = 2;
+  while (names.includes(`${base}-${n}`) || existsSync(profile(`${base}-${n}`))) n++;
+  return `${base}-${n}`;
+}
+async function finalizeNewAccount(pending) {
+  const status = await readAuthStatus(pending);
+  const email = status?.email || '';
+  if (!status?.loggedIn || !email) {
+    rmSync(profile(pending), { recursive: true, force: true });
+    console.error(t('Login ended without an account email; nothing was saved.', '登录结束但未读取到账号邮箱，未保存。'));
+    process.exitCode = 1;
+    return;
+  }
+  const name = freeAccountName(emailPrefix(email));
+  renameSync(profile(pending), profile(name));
+  const names = configuredAccounts();
+  if (!names.includes(name)) {
+    names.push(name);
+    writePrivate(accountsFile, JSON.stringify(names, null, 2) + '\n');
+  }
+  installHook(name);
+  await rememberAccount(name, status);
+  console.log(t(`Signed in ${name} — ${email}`, `已登录 ${name} — ${email}`));
 }
 function resolveAccount(input, names = configuredAccounts()) {
   if (!input) return null;
@@ -1291,7 +1320,7 @@ function listTmuxPanes() {
 
 // ---------------------------------------------------------------- accounts / hooks
 
-function inspectAccount(name) {
+function readAuthStatus(name) {
   return new Promise(resolve => {
     let output = '';
     const child = spawnAccount(name, ['auth', 'status', '--json'], {
@@ -1301,15 +1330,17 @@ function inspectAccount(name) {
     const timer = setTimeout(() => child.kill('SIGTERM'), 40000);
     child.stdout.on('data', data => { if (output.length < 65536) output += data; });
     child.on('error', () => { clearTimeout(timer); resolve(null); });
-    child.on('exit', async () => {
+    child.on('exit', () => {
       clearTimeout(timer);
       // `auth status --json` exits 1 when logged out but still prints JSON.
-      let status = null;
-      try { status = JSON.parse(output); } catch { status = null; }
-      if (status) await rememberAccount(name, status);
-      resolve(status);
+      try { resolve(JSON.parse(output)); } catch { resolve(null); }
     });
   });
+}
+async function inspectAccount(name) {
+  const status = await readAuthStatus(name);
+  if (status) await rememberAccount(name, status);
+  return status;
 }
 function isPaidAccount(status) {
   const plans = [status?.planTier, status?.subscriptionType].filter(Boolean).map(value => String(value).toLowerCase());
@@ -1321,7 +1352,6 @@ function isPaidAccount(status) {
 
 const sessionCommands = {
   'roster.md': 'claude-roster in-session commands',
-  'claude-roster.md': 'claude-roster in-session commands (alias of /roster)',
   'roster-status.md': 'Show claude-roster account status and quota',
   'roster-limits.md': 'Show the claude-roster quota table',
   'roster-usage.md': 'Refresh stale usage and show claude-roster status',
@@ -1329,18 +1359,16 @@ const sessionCommands = {
   'roster-stats.md': 'Show claude-roster token telemetry',
   'roster-doctor.md': 'Run the claude-roster health check',
   'roster-fix.md': 'Repair claude-roster hooks, statusline, and trust',
-  'roster-list.md': 'List claude-roster accounts',
-  'roster-add.md': 'Create a claude-roster account and install hooks',
+  'roster-accounts.md': 'List claude-roster accounts',
   'roster-login.md': 'Print the official login command for an account',
-  'roster-use.md': 'Print the command to continue this session on another account',
   'roster-switch.md': 'Print the exact command to continue this session on another account',
 };
 
 function writeSessionCommands(dir) {
   ensureDir(dir);
-  // Migrate the old /pool command files we installed; leave user files alone.
+  // Migrate command files we installed under old names; leave user files alone.
   for (const file of readdirSync(dir)) {
-    if (!/^pool(\.md|-.+\.md)$/.test(file)) continue;
+    if (!/^(pool(\.md|-.+\.md)|(roster-(list|add|use)|claude-roster)\.md)$/.test(file)) continue;
     try {
       const text = readFileSync(join(dir, file), 'utf8');
       if (text.includes('[[claude-roster]]') || text.includes('[[claude-roster]]')) {
@@ -1591,71 +1619,16 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
 安装后，使用该配置的任意 Claude Code 会话都能用 /roster*，
 不再局限于 ${prog} 启动的账号会话。`));
   }
-} else if (cmd === 'setup' || cmd === 'add') {
-  const args = process.argv.slice(3);
-  const wizard = cmd === 'setup' && !args.length && process.stdin.isTTY;
-  let incoming = args;
-  const ask = async question => {
-    const rl = createInterface({ input: process.stdin, output: process.stdout });
-    const answer = (await rl.question(question)).trim();
-    rl.close();
-    return answer;
-  };
-  if (wizard) {
-    const existing = configuredAccounts();
-    if (existing.length) {
-      const info = readAccountsInfo();
-      const known = existing.map(name => accountAlias(name));
-      console.log(t(`Existing accounts: ${known.join(', ')}`, `已有账号: ${known.join(', ')}`));
-    }
-    const answer = await ask(t('Account names (space or comma separated, e.g. work personal; empty keeps existing): ', '账号名（空格或逗号分隔，例如 work personal；留空保留现有账号）: '));
-    incoming = answer.split(/[\s,]+/).filter(Boolean);
-  } else if (!incoming.length) {
-    fail(t(`Usage: ${prog} ${cmd} <name>... (letters/digits/._-, not starting with a dot; an email prefix works well)`, `用法: ${prog} ${cmd} 账号名... (字母/数字/._-，不能以点开头；建议用邮箱前缀)`));
-  }
-  if (incoming.some(n => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(n))) {
-    fail(t(`Usage: ${prog} setup <name>... (letters/digits/._-, not starting with a dot; an email prefix works well)`, `用法: ${prog} setup 账号名... (字母/数字/._-，不能以点开头；建议用邮箱前缀)`));
-  }
-  ensureDir(root);
-  const names = [...new Set([...configuredAccounts(), ...incoming])];
-  if (!names.length) fail(t('No account names given.', '没有提供账号名。'));
-  names.forEach(installHook);
-  writePrivate(accountsFile, JSON.stringify(names, null, 2) + '\n');
-  console.log(t(`Configured ${names.length} isolated accounts: ${names.map(accountAlias).join(', ')}`, `已配置 ${names.length} 个隔离账号: ${names.map(accountAlias).join(', ')}`));
-
-  if (wizard) {
-    const info = readAccountsInfo();
-    for (const name of names) {
-      const status = await inspectAccount(name);
-      const meta = info[name] || {};
-      if (status?.loggedIn) {
-        console.log(t(`✓ ${accountAlias(name)} already signed in${meta.planLabel ? ` (${meta.planLabel})` : ''}`, `✓ ${accountAlias(name)} 已登录${meta.planLabel ? `（${meta.planLabel}）` : ''}`));
-        continue;
-      }
-      const answer = await ask(t(`Sign in ${name} now? [Y/n] `, `现在登录 ${name}？[Y/n] `));
-      if (/^n/i.test(answer)) {
-        console.log(t(`- ${accountAlias(name)} skipped; run ${prog} login ${accountAlias(name)} later`, `- ${accountAlias(name)} 已跳过；之后运行 ${prog} login ${accountAlias(name)}`));
-        continue;
-      }
-      const code = await new Promise(resolve => {
-        const child = spawnAccount(name, ['auth', 'login'], { stdio: 'inherit', env: { CC_OFFICIAL_SAFE: '1' } });
-        child.on('exit', value => resolve(value ?? 1));
-        child.on('error', () => resolve(1));
-      });
-      console.log(code === 0
-        ? t(`✓ ${accountAlias(name)} signed in`, `✓ ${accountAlias(name)} 登录完成`)
-        : t(`! ${accountAlias(name)} login failed (exit ${code}); run ${prog} login ${accountAlias(name)}`, `! ${accountAlias(name)} 登录失败（exit ${code}）；运行 ${prog} login ${accountAlias(name)}`));
-    }
-    console.log(t(`Next: run ${prog} (or ${prog} doctor --fix)`, `下一步：直接运行 ${prog}（或 ${prog} doctor --fix）`));
-  } else {
-    console.log(t(`Run: ${prog} login <name> for each account, then run ${prog}.`, `逐个运行: ${prog} login <账号名>；登录完成后直接运行 ${prog}。`));
-  }
 } else if (cmd === 'login') {
   const loginArgs = process.argv.slice(3);
   const openBrowser = loginArgs.includes('--browser');
   const requested = loginArgs.find(arg => !arg.startsWith('-'));
-  const name = resolveAccount(requested, accounts());
-  if (!name) fail(t(`Unknown account: ${requested || '(empty)'}`, `未知账号: ${requested || '(空)'}`));
+  // No name: add a new account. Its name is derived from the email prefix
+  // after OAuth completes, so there is no separate slot-naming step.
+  const existing = requested ? resolveAccount(requested, configuredAccounts()) : null;
+  if (requested && !existing) {
+    fail(t(`Unknown account: ${requested}. Run ${prog} login without a name to add one.`, `未知账号: ${requested}。运行 ${prog} login（不带名字）添加新账号。`));
+  }
   ensureLauncher();
   const loginEnv = { CC_OFFICIAL_SAFE: '1' };
   if (!openBrowser) {
@@ -1678,8 +1651,10 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
   const noProxy = [process.env.NO_PROXY || process.env.no_proxy || '', '127.0.0.1', 'localhost', '::1']
     .filter(Boolean).join(',');
   Object.assign(loginEnv, { NO_PROXY: noProxy, no_proxy: noProxy });
-  const email = readAccountsInfo()[name]?.email;
+  const email = existing ? readAccountsInfo()[existing]?.email : '';
   const authArgs = ['auth', 'login', ...(email ? ['--email', email] : [])];
+  const pendingName = existing || `.login-${process.pid}-${Date.now()}`;
+  if (!existing) ensureDir(profile(pendingName));
   const fifo = process.env.CLAUDE_ROSTER_LOGIN_FIFO || '';
   let stdinFd = null;
   let stdio = 'inherit';
@@ -1689,14 +1664,18 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
       stdio = [stdinFd, 'inherit', 'inherit'];
     } catch { stdinFd = null; }
   }
-  const child = spawnAccount(name, authArgs, {
+  const child = spawnAccount(pendingName, authArgs, {
     stdio,
     env: loginEnv,
     useWrapper: false,
   });
   if (stdinFd !== null) { try { closeSync(stdinFd); } catch { /* ignore */ } }
-  child.on('exit', (code, signal) => {
-    if (code === 0) clearAuthError(name);
+  child.on('exit', async (code, signal) => {
+    if (code === 0 && existing) clearAuthError(existing);
+    if (!existing) {
+      if (code === 0) await finalizeNewAccount(pendingName);
+      else rmSync(profile(pendingName), { recursive: true, force: true });
+    }
     const stateFile = process.env.CLAUDE_ROSTER_LOGIN_STATE || '';
     if (stateFile) {
       try {
@@ -1709,12 +1688,12 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
     }
     process.exit(code ?? (signal ? 1 : 0));
   });
-} else if (cmd === 'list' || cmd === 'accounts') {
+} else if (cmd === 'accounts') {
   const info = readAccountsInfo();
   const showPaths = process.argv.slice(3).includes('--paths');
   const list = configuredAccounts();
   if (!list.length) {
-    console.log(t(`No accounts yet. Add some: ${prog} add work personal`, `还没有账号。先创建账号槽: ${prog} add work personal`));
+    console.log(t(`No accounts yet. Run ${prog} login — the account is named after your email prefix.`, `还没有账号。运行 ${prog} login —— 账号会自动用邮箱前缀命名。`));
   }
   list.forEach((name, i) => {
     const meta = info[name] || {};
@@ -2190,14 +2169,14 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
     try { execFileSync(claudeBin, ['--version'], { stdio: 'ignore', timeout: 10000 }); }
     catch { issues.push(t(`Cannot find Claude Code: ${claudeBin}`, `找不到 Claude Code: ${claudeBin}`)); }
   }
-  console.log(`accounts: ${names.length ? names.map(accountAlias).join(', ') : t('(not set up)', '(未 setup)')}`);
+  console.log(`accounts: ${names.length ? names.map(accountAlias).join(', ') : t('(none yet)', '(还没有账号)')}`);
   if (fix && names.length) {
     ensureDir(root);
     for (const name of names) installHook(name);
     for (const name of names) prepareAccount(name, process.cwd(), null, names, true);
     console.log(t('Auto-repair: hooks / statusline / trust / onboarding', '自动修复: hooks / statusline / trust / onboarding'));
   } else if (fix) {
-    console.log(t(`Auto-repair skipped: no accounts yet; run ${prog} setup <name>`, `自动修复跳过: 还没有账号，先运行 ${prog} setup 账号名`));
+    console.log(t(`Auto-repair skipped: no accounts yet; run ${prog} login`, `自动修复跳过: 还没有账号，先运行 ${prog} login`));
   }
   const proxy = process.env.CC_OFFICIAL_PROXY || wrapperProxy();
   if (proxy) {
@@ -2226,7 +2205,7 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
     if (leaseAlive(state.accounts?.[name]?.lease)) parts.push(t('in use', '使用中'));
     console.log(`[${accountAlias(name)}] ${parts.join(' | ')}`);
     if (!hooks.ok) {
-      console.log(t(`  hooks: missing ${hooks.missing.join(', ')} (run setup ${name} to fix)`, `  hooks: 缺失 ${hooks.missing.join(', ')}（重新运行 setup ${name} 可修复）`));
+      console.log(t(`  hooks: missing ${hooks.missing.join(', ')} (run doctor --fix)`, `  hooks: 缺失 ${hooks.missing.join(', ')}（运行 doctor --fix 修复）`));
       issues.push(t(`${accountAlias(name)} hooks incomplete`, `${accountAlias(name)} hooks 不完整`));
     } else {
       console.log('  hooks: ok');
@@ -2275,9 +2254,9 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
   const claudeArgs = [...forwardedArgs];
 
   let preferred = process.env.CLAUDE_ROSTER_ACCOUNT || null;
-  const accountFlag = claudeArgs.findIndex(arg => arg === '--account' || arg === '-a' || arg === '--from');
+  const accountFlag = claudeArgs.indexOf('--account');
   if (accountFlag !== -1) {
-    if (!claudeArgs[accountFlag + 1] || claudeArgs[accountFlag + 1].startsWith('-')) fail(t('--from needs an account name', '--from 需要一个账号名'));
+    if (!claudeArgs[accountFlag + 1] || claudeArgs[accountFlag + 1].startsWith('-')) fail(t('--account needs an account name', '--account 需要一个账号名'));
     preferred = claudeArgs[accountFlag + 1];
     claudeArgs.splice(accountFlag, 2);
   }
@@ -2620,26 +2599,26 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
 
 Start:
   ${prog}                        auto-switch session (default)
-  ${prog} --from work ...        start from a specific account; still fails over
+  ${prog} --account alice ...     start from a specific account; still fails over
   ${prog} --resume <id|path>     resume a specific session
   ${prog} --resume-last          resume the most recent roster session
   ${prog} --resume               current account's session picker
 
-Accounts (flat pool; names are free-form labels, no primary/backup):
-  ${prog} add work personal      create account slots (no login)
-  ${prog} login [--browser] <name>
-  ${prog} accounts               list accounts (alias: list)
+Accounts (one flat pool; each name is the email prefix):
+  ${prog} login [--browser]      sign in and add the account automatically
+  ${prog} login <name>           re-authenticate an existing account
+  ${prog} accounts               list accounts
   ${prog} status [--brief]       email / plan / usage / cooldown
   ${prog} limits                 quota table (account / 5h / 7d / reset / state)
   ${prog} dashboard [--once] [--interval 5] [--json]  live quota view
-  ${prog} usage [--in-use] [--account EMAIL] [--quiet] [--json] [--max-age seconds]
+  ${prog} usage [--in-use] [--account NAME] [--quiet] [--json] [--max-age seconds]
   ${prog} usage --in-use --print-accounts
-  ${prog} stats [--days 7] [--account EMAIL] [--json]  token telemetry
+  ${prog} stats [--days 7] [--account NAME] [--json]  token telemetry
 
 Sessions:
   ${prog} sessions [--json] [-n N] [--all] [--cwd PATH]
   ${prog} panes [--json] [--all]  tmux Claude panes -> transcripts
-  ${prog} adopt <id|jsonl> [--account EMAIL]
+  ${prog} adopt <id|jsonl> [--account NAME]
   ${prog} prepare [cwd]          pre-trust/onboarding for all accounts
   ${prog} session install|remove [--config DIR]  /roster in any Claude session
 
@@ -2661,26 +2640,26 @@ Single account without the roster: ~/bin/claude-official.sh`, `${prog} — 官�
 
 启动:
   ${prog}                        自动切换启动（默认）
-  ${prog} --from work ...        从指定账号开始，仍会自动 failover
+  ${prog} --account alice ...     从指定账号开始，仍会自动 failover
   ${prog} --resume <id|path>     续指定会话
   ${prog} --resume-last          续最近一次 roster 会话（精确 transcript）
   ${prog} --resume               打开当前账号的会话选择器
 
-账号（扁平池；账号名只是标签，没有主号/备用号之分）:
-  ${prog} add work personal      创建账号槽（不登录）
-  ${prog} login [--browser] <账号名>
-  ${prog} accounts               列出账号（别名: list）
+账号（一个扁平池；账号名就是邮箱前缀）:
+  ${prog} login [--browser]      登录并自动添加账号
+  ${prog} login <账号名>         重新登录已有账号
+  ${prog} accounts               列出账号
   ${prog} status [--brief]       邮箱/订阅/用量/冷却
   ${prog} limits                 配额表（账号/5h/7d/reset/状态）
   ${prog} dashboard [--once] [--interval 5] [--json]  实时配额看板
-  ${prog} usage [--in-use] [--account 邮箱] [--quiet] [--json] [--max-age 秒]  刷新用量
+  ${prog} usage [--in-use] [--account 账号名] [--quiet] [--json] [--max-age 秒]  刷新用量
   ${prog} usage --in-use --print-accounts  只列出在用账号
-  ${prog} stats [--days 7] [--account 邮箱] [--json]  token 用量统计
+  ${prog} stats [--days 7] [--account 账号名] [--json]  token 用量统计
 
 会话:
   ${prog} sessions [--json] [-n N] [--all] [--cwd PATH]
   ${prog} panes [--json] [--all]  tmux 中运行中的 Claude → 会话路径
-  ${prog} adopt <id|jsonl> [--account 邮箱]
+  ${prog} adopt <id|jsonl> [--account 账号名]
   ${prog} prepare [cwd]          预置所有账号的 trust/onboarding（切号不弹窗）
 
 诊断:
