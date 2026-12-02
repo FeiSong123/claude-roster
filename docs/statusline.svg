@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 220" width="1200" height="220" role="img" aria-label="claude-roster statusline showing the current account and quota">
+  <defs>
+    <linearGradient id="sl-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1020"/>
+      <stop offset="1" stop-color="#121a2f"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="220" rx="18" fill="url(#sl-bg)"/>
+  <rect x="32" y="24" width="1136" height="172" rx="14" fill="#0f172a" stroke="#1f2937" stroke-width="1.5"/>
+
+  <path d="M32 38 a14 14 0 0 1 14 -14 h1108 a14 14 0 0 1 14 14 v26 h-1136 z" fill="#111827"/>
+  <circle cx="58" cy="43" r="6" fill="#ef4444"/>
+  <circle cx="78" cy="43" r="6" fill="#f59e0b"/>
+  <circle cx="98" cy="43" r="6" fill="#22c55e"/>
+  <text x="124" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#94a3b8">Claude Code</text>
+  <text x="1140" y="48" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#64748b">statusline · updated in place</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18">
+    <text x="64" y="112" font-weight="700" fill="#7dd3fc">alice · Pro</text>
+    <text x="248" y="112" fill="#475569">│</text>
+    <text x="276" y="112" fill="#94a3b8">5h</text>
+    <text x="314" y="112" fill="#22c55e">██░░░</text>
+    <text x="404" y="112" fill="#e5e7eb">38%</text>
+    <text x="462" y="112" fill="#64748b">↻2h14m</text>
+    <text x="566" y="112" fill="#475569">│</text>
+    <text x="594" y="112" fill="#94a3b8">7d</text>
+    <text x="632" y="112" fill="#22c55e">█░░░░</text>
+    <text x="722" y="112" fill="#e5e7eb">12%</text>
+    <text x="780" y="112" fill="#64748b">↻5d6h</text>
+  </g>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">
+    <text x="64" y="158" fill="#64748b">the account currently carrying the conversation, both quota windows, and when each resets</text>
+    <text x="64" y="184" fill="#475569">⏵⏵ bypass permissions on (shift+tab to cycle)</text>
+  </g>
+</svg>

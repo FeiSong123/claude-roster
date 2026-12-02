@@ -9,7 +9,14 @@ Multi-account supervisor for **Claude Code official subscriptions**. It calls yo
 remaining quota, and switches at a turn boundary by resuming the exact transcript. It does **not**
 patch, replace, or redistribute Claude Code.
 
-![claude-roster limits and statusline](https://raw.githubusercontent.com/FeiSong123/claude-roster/main/docs/limits.svg)
+The statusline always shows which account is carrying the conversation and how much of both
+quota windows is left:
+
+![statusline showing the current account and quota](https://raw.githubusercontent.com/FeiSong123/claude-roster/main/docs/statusline.svg)
+
+When you want the whole pool, `claude-roster accounts` prints the same numbers for every account:
+
+![claude-roster limits table](https://raw.githubusercontent.com/FeiSong123/claude-roster/main/docs/limits.svg)
 
 ## What it is
 
