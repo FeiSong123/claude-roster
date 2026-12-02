@@ -187,6 +187,17 @@ test('claude-roster smoke', async t => {
       });
       assert.equal(hookRun.status, 0, hookRun.stderr);
       assert.equal(readdirSync(eventDir).length, 1);
+
+      // Background sessions belong to the Claude Code daemon, not to a roster
+      // supervisor; their limit events must not be forwarded.
+      const bgDir = join(dir, 'events-bg');
+      const bgRun = spawnSync(runtimeHook, [], {
+        input: JSON.stringify({ hook_event_name: 'StopFailure', matcher: 'rate_limit' }),
+        env: { ...env, CLAUDE_ROSTER_EVENT_DIR: bgDir, CLAUDE_CODE_SESSION_KIND: 'bg' },
+        encoding: 'utf8',
+      });
+      assert.equal(bgRun.status, 0, bgRun.stderr);
+      assert.ok(!existsSync(bgDir) || readdirSync(bgDir).length === 0);
     }
 
     // The account name is the email prefix; re-login by name works.
