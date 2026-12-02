@@ -1210,6 +1210,35 @@ function recordLastSession(account, event) {
     writeJsonAtomic(lastSessionFile, record);
   } catch { /* non-critical */ }
 }
+// Read only the tail of a transcript (they can be hundreds of MB) to see what
+// the last user message was. Used to avoid appending the same auto-continue
+// note on every failover.
+function lastUserText(path) {
+  let fd = null;
+  try {
+    const size = statSync(path).size;
+    const bytes = Math.min(size, 512 * 1024);
+    if (!bytes) return '';
+    const buf = Buffer.alloc(bytes);
+    fd = openSync(path, 'r');
+    readSync(fd, buf, 0, bytes, size - bytes);
+    const lines = buf.toString('utf8').split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      let entry;
+      try { entry = JSON.parse(line); } catch { continue; }
+      if (entry.type !== 'user') continue;
+      const content = entry.message?.content;
+      const text = typeof content === 'string'
+        ? content
+        : Array.isArray(content) ? content.map(part => part?.text || '').join(' ') : '';
+      return String(text).trim();
+    }
+  } catch { /* fall through */ }
+  finally { if (fd !== null) { try { closeSync(fd); } catch { /* ignore */ } } }
+  return '';
+}
 
 // ---------------------------------------------------------------- tmux panes
 
@@ -2532,8 +2561,16 @@ not only in accounts launched by ${prog}.`, `用法：${prog} session install|re
     // On failover, only the transcript path and the continuation note are kept.
     // Extra CLI flags are intentionally not replayed (they may contain values and
     // a positional prompt; session settings still come from the transcript).
+    const autoContinue = process.env.CLAUDE_ROSTER_AUTO_CONTINUE !== '0';
+    const lastUser = resume ? lastUserText(resume) : '';
+    const alreadyNoted = /^Continue from the last completed step\./.test(lastUser) ||
+      /\[claude-roster\]/.test(lastUser) && /(account limit|账号额度中断)/.test(lastUser);
+    const resumeNote = t(
+      '[claude-roster] The previous turn was interrupted by an account limit. Continue the same task from the current state; check what already happened before repeating any step.',
+      '[claude-roster] 上一回合因账号额度中断。请从当前状态继续同一任务，先检查已经完成了什么，不要重复已完成的步骤。'
+    );
     const args = resume
-      ? ['--resume', resume, ...(resumeCompleted ? [] : ['Continue from the last completed step. Inspect the current project state before taking action; do not repeat completed side effects.'])]
+      ? ['--resume', resume, ...(resumeCompleted || !autoContinue || alreadyNoted ? [] : [resumeNote])]
       : firstArgs;
     if (resume) {
       recordLastSession(name, {
@@ -2653,6 +2690,7 @@ Environment:
   CLAUDE_ROSTER_THRESHOLD=90
   CLAUDE_ROSTER_WEEKLY_THRESHOLD=90
   CLAUDE_ROSTER_LANG=en|zh
+  CLAUDE_ROSTER_AUTO_CONTINUE=0|1  0 = resume without the automatic continue prompt
 
 Scope: this is an account manager, not a limit bypass. It only rotates among your own
 subscriptions and never creates, shares, or extends one. Follow Anthropic's terms.
@@ -2693,6 +2731,7 @@ Single account without the roster: ~/bin/claude-official.sh`, `${prog} — 官�
   CLAUDE_ROSTER_THRESHOLD=90           5h 切走阈值
   CLAUDE_ROSTER_WEEKLY_THRESHOLD=90    7d 切走阈值
   CLAUDE_ROSTER_LANG=en|zh             界面语言
+  CLAUDE_ROSTER_AUTO_CONTINUE=0|1      0 = 自动续会话时不注入继续提示
   CLAUDE_ROSTER_BLOCK_COLOR=cyan|blue|green|gray|off  /roster block text
 
 声明: 本工具是账号管理器，不是解除额度限制的手段。只在你自己拥有的订阅之间轮换，

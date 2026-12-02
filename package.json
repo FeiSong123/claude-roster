@@ -1,6 +1,6 @@
 {
   "name": "claude-roster",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Multi-account roster and automatic failover supervisor for Claude Code official subscriptions",
   "author": "claude-roster contributors",
   "homepage": "https://github.com/FeiSong123/claude-roster#readme",

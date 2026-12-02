@@ -102,6 +102,8 @@ rest (`usage`, `dashboard`, `stats`, `login`, `doctor`, `fix`), and so does
 
 - `StopFailure` / `Notification rate_limit` marks the account on cooldown, starts the next
   account, and resumes the same transcript with `--resume <path>`.
+- The interrupted turn gets one clearly marked `[claude-roster]` continuation note. It is not
+  duplicated on later failovers; set `CLAUDE_ROSTER_AUTO_CONTINUE=0` to resume without it.
 - `Stop` with 5h/7d usage above the thresholds switches at a clean turn boundary.
 - Trust / onboarding / bypass state is copied to the next account, so the switch does not stop
   on a prompt.
@@ -169,6 +171,7 @@ References: [claude-pool](https://github.com/Kbastwad19/claude-pool),
 | `CLAUDE_ROSTER_WEEKLY_THRESHOLD` | 7d switch-away line (default 90) |
 | `CLAUDE_ROSTER_STRATEGY` | `best` / `priority` / `weekly-first` |
 | `CLAUDE_ROSTER_LANG` | `en` / `zh` |
+| `CLAUDE_ROSTER_AUTO_CONTINUE` | `0` resumes without the automatic continue note |
 | `CLAUDE_ROSTER_DEBUG` | `1` prints OAuth-refresh diagnostics |
 
 </details>
