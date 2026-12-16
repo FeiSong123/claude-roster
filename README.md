@@ -225,6 +225,7 @@ References: [claude-pool](https://github.com/Kbastwad19/claude-pool),
   (the same fallback Claude Code uses); the value is briefly visible to local process inspection.
 - Uninstall: `npm rm -g claude-roster`; run `claude-roster session remove` first if used; delete
   `~/.claude-roster` to remove account state.
+- Security model and vulnerability reporting: see [SECURITY.md](SECURITY.md).
 
 <details>
 <summary>Configuration</summary>

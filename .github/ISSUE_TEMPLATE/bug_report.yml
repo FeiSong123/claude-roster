@@ -1,0 +1,64 @@
+name: Bug report
+description: Something in claude-roster is broken or behaves unexpectedly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Security issues should **not** be filed here — see
+        [SECURITY.md](https://github.com/FeiSong123/claude-roster/blob/main/SECURITY.md).
+        Please redact emails, tokens, and proxy credentials from everything you paste.
+  - type: input
+    id: version
+    attributes:
+      label: claude-roster version
+      description: Output of `claude-roster --version`
+      placeholder: "0.4.0"
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node version
+      description: Output of `node -v`
+      placeholder: "v22.11.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and shell
+      placeholder: "macOS 15.2 / zsh"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. claude-roster login a
+        2. claude-roster ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: claude-roster doctor --json (redacted)
+      description: |
+        Output of `claude-roster doctor --json`. Replace account emails and any
+        `user:password@` in proxy URLs with placeholders before pasting.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Relevant log lines (`claude-roster log`), screenshots, etc.

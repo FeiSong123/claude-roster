@@ -18,7 +18,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - name: Syntax check
+      - name: Static check
         run: npm run check
+      - name: Package dry run
+        run: npm pack --dry-run
       - name: Run CLI test suite
         run: npm test

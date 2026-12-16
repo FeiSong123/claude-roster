@@ -51,6 +51,7 @@ const sessionCommands = {
   'roster-dashboard.md': 'Show the claude-roster quota dashboard once',
   'roster-stats.md': 'Show claude-roster token telemetry',
   'roster-doctor.md': 'Run the claude-roster health check',
+  'roster-proxy.md': 'Show claude-roster default and per-account proxies',
   'roster-fix.md': 'Repair claude-roster hooks, statusline, and trust',
   'roster-accounts.md': 'List claude-roster accounts',
   'roster-login.md': 'Print the official login command for an account',

@@ -311,7 +311,7 @@ test('claude-roster smoke', async t => {
     assert.equal(result.status, 0, result.stderr);
     assert.ok(settings.hooks?.UserPromptSubmit?.[0]?.hooks?.[0]?.args?.includes('__session-hook'));
     assert.ok(String(settings.statusLine?.command || '').includes('claude-roster-statusline'));
-    for (const file of ['roster.md', 'roster-status.md', 'roster-dashboard.md', 'roster-stats.md', 'roster-doctor.md', 'roster-fix.md', 'roster-accounts.md', 'roster-login.md', 'roster-switch.md']) {
+    for (const file of ['roster.md', 'roster-status.md', 'roster-dashboard.md', 'roster-stats.md', 'roster-doctor.md', 'roster-proxy.md', 'roster-fix.md', 'roster-accounts.md', 'roster-login.md', 'roster-switch.md']) {
       assert.ok(existsSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts', 'a', 'commands', file)), file);
     }
 
@@ -453,12 +453,14 @@ exec "$CLAUDE_ROSTER_CLAUDE_BIN" "$@"
     const freeSettings = JSON.parse(readFileSync(join(freeConfig, 'settings.json'), 'utf8'));
     assert.ok(freeSettings.hooks?.UserPromptSubmit?.length);
     assert.ok(existsSync(join(freeConfig, 'commands', 'roster.md')));
+    assert.ok(existsSync(join(freeConfig, 'commands', 'roster-proxy.md')));
     assert.ok(!existsSync(join(freeConfig, 'commands', 'pool.md')));
     result = run(['session', 'remove', '--config', freeConfig], env);
     assert.equal(result.status, 0, result.stderr);
     const removedSettings = JSON.parse(readFileSync(join(freeConfig, 'settings.json'), 'utf8'));
     assert.ok(!removedSettings.hooks?.UserPromptSubmit?.length);
     assert.ok(!existsSync(join(freeConfig, 'commands', 'roster.md')));
+    assert.ok(!existsSync(join(freeConfig, 'commands', 'roster-proxy.md')));
 
     result = runSession('please explain this file', env);
     assert.equal(result.status, 0, result.stderr);
