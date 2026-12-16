@@ -1,5 +1,6 @@
 # claude-roster
 
+[![CI](https://github.com/FeiSong123/claude-roster/actions/workflows/ci.yml/badge.svg)](https://github.com/FeiSong123/claude-roster/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/claude-roster)](https://www.npmjs.com/package/claude-roster)
 [![license](https://img.shields.io/npm/l/claude-roster)](LICENSE)
 [![node](https://img.shields.io/node/v/claude-roster)](https://nodejs.org)
@@ -35,6 +36,15 @@ npx -y claude-roster@latest
 # or
 npm install -g claude-roster
 ```
+
+Shell completion (optional):
+
+```bash
+eval "$(claude-roster completion bash)"   # add to ~/.bashrc
+eval "$(claude-roster completion zsh)"    # add to ~/.zshrc, after compinit
+```
+
+Completes subcommands, common flags, and your account names.
 
 ## Quick start
 
@@ -82,6 +92,7 @@ claude-roster prepare [cwd]           # pre-trust for all accounts
 claude-roster session install [--config DIR]
 claude-roster doctor [--fix]
 claude-roster log [-n N]
+claude-roster completion bash|zsh     # print a shell completion script
 ```
 
 </details>
@@ -171,14 +182,15 @@ API key. Use only accounts you own.
 
 | Capability | claude-roster | claude-pool (npm) | claude-swap | account-cluster | account-switcher |
 |---|---|---|---|---|---|
-| Switch trigger | hook-driven (StopFailure / Stop) | CLI exit/message + respawn | thresholds / polling | rate_limit notification | manual |
+| Switch trigger | hook-driven + PTY observer + watchdog | CLI exit/message + respawn | thresholds / polling | rate_limit notification | manual |
 | Session continuity | exact transcript path | copies transcript | shared history | `--resume` | per-account command |
 | Trust/onboarding after switch | auto-copy + `prepare` | transcript only | shared config | shared config (implicit) | shared config |
 | Account isolation | full `CLAUDE_CONFIG_DIR` | `~/.claude-<account>` | per-account credentials; shared config/history | shared `~/.claude`; Keychain snapshots | token isolated; shared config |
 | Multi-session quota | lowest usage + sharing | priority only | strategies / parallel | — | per-account |
 | Adopt existing sessions | `sessions` / `panes` / `adopt` | — | — | — | — |
 | Usage source | official API + statusline cache | spawns `claude` usage | official API / polling / header probes | API | statusline cache |
-| Install / runtime | npm, Node >= 18 | npm | pipx / Python | install.sh + Python + Node + cron | Go binary |
+| Per-account proxy | first-class `proxy set <account> <url>` | — | — | — | — |
+| Install / runtime | npm, Node >= 18, zero dependencies | npm | pipx / Python | install.sh + Python + Node + cron | Go binary |
 | Platforms | macOS / Linux; Windows untested | macOS / Linux / Windows | macOS / Linux / Windows | macOS | macOS / Linux / Windows |
 
 The `claude-pool` column refers to a separate npm package by another author.
@@ -207,8 +219,7 @@ References: [claude-pool](https://github.com/Kbastwad19/claude-pool),
   older `Claude Code-credentials-<hash>` service are read and kept in sync); Linux reads the
   account's `.credentials.json`. A 0600 fallback copy is written to
   `accounts/<name>/.claude-roster-oauth.json` so a rotated refresh token survives a credential
-  write failure. Existing accounts made by **0.1.8** on macOS never copied their Keychain item;
-  run `claude-roster login <name>` once per account after upgrading (`doctor` flags them).
+  write failure.
 - macOS Keychain writes use `security -i` with the value on stdin. A merged credential store over
   roughly 1.9 KB exceeds that command's line limit, so it is written with `-X` in argv instead
   (the same fallback Claude Code uses); the value is briefly visible to local process inspection.
@@ -233,6 +244,32 @@ References: [claude-pool](https://github.com/Kbastwad19/claude-pool),
 | `CLAUDE_ROSTER_COPY_BYPASS` | `0` keeps bypass permission state per account |
 | `CLAUDE_ROSTER_DEBUG` | `1` prints OAuth-refresh diagnostics |
 | `CLAUDE_ROSTER_PI_BIN` | `pi` binary used by `claude-roster pi` |
+
+</details>
+
+<details>
+<summary>Architecture</summary>
+
+Zero runtime dependencies: only Node.js built-ins, ESM throughout. `claude-roster.mjs` is a thin
+entrypoint that parses the subcommand and dispatches into 14 modules under `src/` (acyclic
+dependency graph; mirrored into `~/.claude-roster/runtime/` so hooks survive npx cleanups):
+
+| Module | Responsibility |
+|---|---|
+| `env.mjs` | paths, env normalization, atomic JSON I/O, locks, logging, formatting |
+| `state.mjs` | account registry, metadata cache, cooldowns, cross-host leases |
+| `config.mjs` | proxy config, `runtime/` mirroring, PTY observer helpers, process spawning |
+| `oauth.mjs` | credential storage (Keychain / file), token refresh, login helpers, curl |
+| `usage.mjs` | usage cache math, API polling, account ranking, login finalization |
+| `hooks.mjs` | auth inspection, hook/statusline install, onboarding/trust prep |
+| `sessions.mjs` | cross-account hard links, transcripts, last-session pointers, tmux panes |
+| `session-hook.mjs` | in-session `/roster` commands |
+| `supervisor.mjs` | failover supervisor: hook watcher, PTY observer, usage watchdog, auto-continue |
+| `cmd-accounts.mjs` | `login`, `accounts`, `status`, `usage`, `rename`, `remove`, `dashboard` |
+| `cmd-sessions.mjs` | `sessions`, `panes`, `adopt`, `sync`, `prepare`, `session`, `stats` |
+| `cmd-ops.mjs` | `proxy`, `doctor`, `log` |
+| `cmd-pi.mjs` | `pi` launcher |
+| `help.mjs` | bilingual help and `completion bash\|zsh` |
 
 </details>
 

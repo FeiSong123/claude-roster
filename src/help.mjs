@@ -1,4 +1,4 @@
-// Bilingual CLI help and per-subcommand usage screens.
+// Bilingual CLI help, per-subcommand usage screens, and bash/zsh completion scripts.
 import { prog, t } from './env.mjs';
 
 export function showSubcommandHelp(cmd) {
@@ -54,6 +54,9 @@ export function showSubcommandHelp(cmd) {
     session: t(
       `Usage: ${prog} session install|remove [--config DIR]\n\nInstall or remove in-session /roster commands for any Claude Code config dir.`,
       `用法: ${prog} session install|remove [--config 目录]\n\n为任意 Claude Code 配置目录安装或移除会话内 /roster 命令。`),
+    completion: t(
+      `Usage: ${prog} completion bash|zsh\n\nPrint a shell completion script.\n  bash: eval "$(${prog} completion bash)"   # in ~/.bashrc\n  zsh:  eval "$(${prog} completion zsh)"    # in ~/.zshrc, after compinit`,
+      `用法: ${prog} completion bash|zsh\n\n输出 shell 补全脚本。\n  bash: eval "$(${prog} completion bash)"   # 写入 ~/.bashrc\n  zsh:  eval "$(${prog} completion zsh)"    # 写入 ~/.zshrc（compinit 之后）`),
   };
   console.log(subHelp[cmd] || `Usage: ${prog} ${cmd} [options]`);
   process.exit(0);
@@ -96,6 +99,7 @@ Sessions:
 Diagnostics:
   ${prog} doctor [--fix]         check and repair hooks/statusline/trust
   ${prog} log [-n N] [--json]
+  ${prog} completion bash|zsh    print shell completion script
 
 Environment:
   CLAUDE_ROSTER_ACCOUNT=work
@@ -144,6 +148,7 @@ subscriptions and never creates, shares, or extends one. Follow Anthropic's term
 诊断:
   ${prog} doctor [--fix]        检查并自动修复 hooks/statusline/trust
   ${prog} log [-n N] [--json]
+  ${prog} completion bash|zsh    输出 shell 补全脚本
 
 环境变量:
   CLAUDE_ROSTER_ACCOUNT=work          起始账号
@@ -189,4 +194,190 @@ Scope: account manager, not a limit bypass; only your own subscriptions.`, `${pr
 声明：账号管理器，不是解除额度限制；只在你自己的订阅之间轮换。`));
   }
   if (cmd && cmd !== 'help' && cmd !== '--help') process.exitCode = 1;
+}
+
+const completionCommands = [
+  'login', 'accounts', 'limits', 'status', 'usage', 'proxy', 'remove', 'rm', 'rename',
+  'run', 'sync', 'sessions', 'panes', 'adopt', 'doctor', 'prepare', 'dashboard',
+  'stats', 'log', 'session', 'pi', 'completion', 'help',
+];
+const completionFlags = [
+  '--account', '--resume', '--resume-last', '--help', '--version', '--json', '--cached', '--brief', '--fix',
+];
+// `accounts --brief` prints "1. name — email"; keep only the account names.
+const accountNamesCmd = `${prog} accounts --brief 2>/dev/null | awk '/^[0-9]+[.] /{print $2}'`;
+
+function bashCompletion() {
+  return `# bash completion for ${prog}
+# Install: eval "$(${prog} completion bash)"   (e.g. in ~/.bashrc)
+#      or: ${prog} completion bash > ~/.local/share/bash-completion/completions/${prog}
+_claude_roster_completions() {
+  local cur prev sub subidx pos words i
+  cur="\${COMP_WORDS[COMP_CWORD]}"
+  prev=""
+  [ "$COMP_CWORD" -gt 0 ] && prev="\${COMP_WORDS[COMP_CWORD-1]}"
+  local commands="${completionCommands.join(' ')}"
+  local flags="${completionFlags.join(' ')}"
+  COMPREPLY=()
+
+  if [ "$prev" = "--account" ]; then
+    COMPREPLY=( $(compgen -W "$(${accountNamesCmd})" -- "$cur") )
+    return 0
+  fi
+
+  sub=""
+  subidx=0
+  for ((i = 1; i < COMP_CWORD; i++)); do
+    case "\${COMP_WORDS[i]}" in
+      --account|--resume) ((i++)) ;;
+      -*) ;;
+      *) sub="\${COMP_WORDS[i]}"; subidx=$i; break ;;
+    esac
+  done
+
+  if [ -z "$sub" ]; then
+    if [[ "$cur" == -* ]]; then
+      COMPREPLY=( $(compgen -W "$flags" -- "$cur") )
+    else
+      COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
+    fi
+    return 0
+  fi
+
+  pos=$((COMP_CWORD - subidx))
+  words=""
+  case "$sub" in
+    login|remove|rm|rename)
+      [ "$pos" -eq 1 ] && words="$(${accountNamesCmd})" ;;
+    proxy)
+      if [ "$pos" -eq 1 ]; then
+        words="set clear show"
+      elif [ "$pos" -eq 2 ] && { [ "$prev" = "set" ] || [ "$prev" = "clear" ]; }; then
+        words="$(${accountNamesCmd})"
+      fi ;;
+    session)
+      [ "$pos" -eq 1 ] && words="install remove" ;;
+    completion)
+      [ "$pos" -eq 1 ] && words="bash zsh" ;;
+  esac
+  [[ "$cur" == -* ]] && words="$flags"
+  COMPREPLY=( $(compgen -W "$words" -- "$cur") )
+  return 0
+}
+complete -F _claude_roster_completions ${prog}
+`;
+}
+
+function zshCompletion() {
+  return `#compdef ${prog}
+# zsh completion for ${prog}
+# Install: eval "$(${prog} completion zsh)"   (after compinit, e.g. in ~/.zshrc)
+#      or: ${prog} completion zsh > "\${fpath[1]}/_${prog}"
+
+_claude_roster_accounts() {
+  local -a names
+  names=(\${(f)"$(${accountNamesCmd})"})
+  (( \${#names} )) && _describe -t accounts 'account' names
+}
+
+_claude_roster() {
+  local -a commands flags
+  commands=(
+    'login:sign in and add an account'
+    'accounts:list accounts, quota, cooldown'
+    'limits:quota table'
+    'status:auth, usage, and cooldown'
+    'usage:refresh OAuth usage'
+    'proxy:default or per-account proxy'
+    'remove:remove an account'
+    'rm:remove an account (alias)'
+    'rename:rename an account'
+    'run:start a supervised session'
+    'sync:refresh cross-account /resume links'
+    'sessions:list recent sessions'
+    'panes:tmux Claude panes'
+    'adopt:import a transcript into an account'
+    'doctor:check and repair setup'
+    'prepare:pre-trust a directory for all accounts'
+    'dashboard:live quota dashboard'
+    'stats:token telemetry'
+    'log:recent switch events'
+    'session:install/remove in-session /roster'
+    'pi:run pi on the account pool'
+    'completion:print shell completion script'
+    'help:show help'
+  )
+  flags=(
+    '--account:start from a specific account'
+    '--resume:resume a session by id or path'
+    '--resume-last:resume the last roster session'
+    '--help:show help'
+    '--version:show version'
+    '--json:machine-readable output'
+    '--cached:use cached usage only'
+    '--brief:compact output'
+    '--fix:auto-repair (doctor)'
+  )
+
+  if [[ \${words[CURRENT-1]} == --account ]]; then
+    _claude_roster_accounts
+    return
+  fi
+
+  local i sub subidx=0
+  for (( i = 2; i < CURRENT; i++ )); do
+    case \${words[i]} in
+      --account|--resume) (( i++ )) ;;
+      -*) ;;
+      *) sub=\${words[i]}; subidx=$i; break ;;
+    esac
+  done
+
+  if [[ -z $sub ]]; then
+    if [[ $PREFIX == -* ]]; then
+      _describe -t flags 'flag' flags
+    else
+      _describe -t commands 'command' commands
+    fi
+    return
+  fi
+
+  if [[ $PREFIX == -* ]]; then
+    _describe -t flags 'flag' flags
+    return
+  fi
+
+  local pos=$(( CURRENT - subidx ))
+  case $sub in
+    login|remove|rm|rename)
+      (( pos == 1 )) && _claude_roster_accounts ;;
+    proxy)
+      if (( pos == 1 )); then
+        compadd set clear show
+      elif (( pos == 2 )) && [[ \${words[CURRENT-1]} == (set|clear) ]]; then
+        _claude_roster_accounts
+      fi ;;
+    session)
+      (( pos == 1 )) && compadd install remove ;;
+    completion)
+      (( pos == 1 )) && compadd bash zsh ;;
+  esac
+}
+
+if [ "\${funcstack[1]:-}" = "_claude_roster" ]; then _claude_roster "$@"; else compdef _claude_roster ${prog}; fi
+`;
+}
+
+export function cmdCompletion(argv = process.argv.slice(3)) {
+  const shell = (argv[0] || '').toLowerCase();
+  if (shell === 'bash') {
+    process.stdout.write(bashCompletion());
+  } else if (shell === 'zsh') {
+    process.stdout.write(zshCompletion());
+  } else {
+    console.error(t(
+      `${shell ? `Unsupported shell: ${argv[0]}\n` : ''}Usage: ${prog} completion bash|zsh`,
+      `${shell ? `不支持的 shell: ${argv[0]}\n` : ''}用法: ${prog} completion bash|zsh`));
+    process.exitCode = 1;
+  }
 }

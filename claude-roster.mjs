@@ -10,7 +10,7 @@ import { prog, self, t, toolVersion } from './src/env.mjs';
 import { configuredAccounts } from './src/state.mjs';
 import { runSessionHook } from './src/session-hook.mjs';
 import { runSupervisor } from './src/supervisor.mjs';
-import { showMainHelp, showSubcommandHelp } from './src/help.mjs';
+import { cmdCompletion, showMainHelp, showSubcommandHelp } from './src/help.mjs';
 import {
   cmdAccounts, cmdAccountsBrief, cmdDashboard, cmdLogin, cmdRemove,
   cmdRename, cmdStatus, cmdUsage,
@@ -24,7 +24,7 @@ import { cmdPi } from './src/cmd-pi.mjs';
 const commandNames = new Set([
   'login', 'accounts', 'limits', 'status', 'usage', 'proxy', 'remove', 'rm', 'rename',
   'run', 'sync', 'sessions', 'panes', 'adopt', 'doctor', 'prepare', 'dashboard',
-  'stats', 'log', 'session', 'pi', 'help', '--help',
+  'stats', 'log', 'session', 'pi', 'completion', 'help', '--help',
 ]);
 const sessionHookMode = process.argv[2] === '__session-hook';
 const cmd = sessionHookMode ? '__session-hook' : (commandNames.has(process.argv[2]) ? process.argv[2] : 'run');
@@ -106,6 +106,8 @@ if (cmd === '__session-hook') {
     if (code !== 0 || !configuredAccounts().length) process.exit(code || 1);
   }
   runSupervisor(forwardedArgs);
+} else if (cmd === 'completion') {
+  cmdCompletion();
 } else if (cmd === 'pi') {
   await cmdPi();
 } else {

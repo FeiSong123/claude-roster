@@ -112,8 +112,11 @@ if (cmd === 'delete-generic-password') {
 process.exit(1);
 `, { mode: 0o755 });
   chmodSync(security, 0o755);
+  const cleanBase = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE_ROSTER_') && k !== 'CLAUDE_CONFIG_DIR')
+  );
   const env = {
-    ...process.env,
+    ...cleanBase,
     HOME: home,
     PATH: `${dir}:${process.env.PATH || ''}`,
     FAKE_KEYCHAIN_DIR: keychainDir,
@@ -1622,6 +1625,35 @@ test('every subcommand supports --help and accounts --json reports on_hold statu
     const rtRes = spawnSync(process.execPath, [rtEntry, 'accounts', '--cached', '--json'], { env, encoding: 'utf8' });
     assert.equal(rtRes.status, 0, rtRes.stderr);
     assert.equal(JSON.parse(rtRes.stdout).accounts[0].name, 'alice-pro');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('completion prints bash/zsh scripts and rejects unsupported shells', () => {
+  const { dir, env } = makeEnv();
+  try {
+    let res = run(['completion', 'bash'], env);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /_claude_roster_completions/);
+    assert.match(res.stdout, /complete -F _claude_roster_completions claude-roster/);
+    for (const sub of ['accounts', 'proxy', 'rename', 'completion']) {
+      assert.match(res.stdout, new RegExp(`\\b${sub}\\b`), sub);
+    }
+
+    res = run(['completion', 'zsh'], env);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /^#compdef claude-roster/);
+    assert.match(res.stdout, /compdef _claude_roster claude-roster/);
+
+    res = run(['completion', '--help'], env);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /completion bash\|zsh/);
+
+    res = run(['completion', 'fish'], env);
+    assert.equal(res.status, 1);
+    assert.equal(res.stdout, '');
+    assert.match(res.stderr, /completion bash\|zsh/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

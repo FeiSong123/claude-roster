@@ -4,8 +4,11 @@ All notable changes to `claude-roster` are documented here.
 
 ## 0.4.0 — 2026-12-16
 
+### Added
+- **Shell completion (`claude-roster completion bash|zsh`)**: prints a self-contained completion script for subcommands, common flags, `proxy`/`session`/`completion` sub-options, and dynamic account names; works via `eval "$(claude-roster completion zsh)"` or as an `fpath` file.
+
 ### Changed
-- **Modular `src/` architecture**: split the monolithic script into 9 cohesive, zero-dependency ESM modules (`src/env.mjs`, `src/state.mjs`, `src/config.mjs`, `src/oauth.mjs`, `src/hooks.mjs`, `src/usage.mjs`, `src/sessions.mjs`, `src/session-hook.mjs`, `src/supervisor.mjs`) with an acyclic dependency graph.
+- **Modular `src/` architecture**: split the monolithic script into 14 cohesive, zero-dependency ESM modules (`env`, `state`, `config`, `oauth`, `hooks`, `usage`, `sessions`, `session-hook`, `supervisor`, `help`, `cmd-accounts`, `cmd-sessions`, `cmd-ops`, `cmd-pi`) with an acyclic dependency graph.
 - **Self-contained `runtime/` mirroring**: `runtimePaths()` now mirrors `src/*.mjs` alongside the entrypoint under `~/.claude-roster/runtime/`, keeping hooks and `/roster` commands durable across `npx` cache cleanups and upgrades.
 - **Interactive first-run onboarding**: running `claude-roster` on an interactive TTY with no accounts configured offers to launch `login` immediately (non-TTY scripts keep fast exit-1 quickstart).
 
