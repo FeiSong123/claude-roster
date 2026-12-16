@@ -3,7 +3,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureDir, logDir, prog, self, t, writeJsonAtomic } from './env.mjs';
 import { accountAlias, configuredAccounts, resolveAccount } from './state.mjs';
-import { latestLoginState, loginFifo, loginLogFile, loginStateFile, submitLoginCode } from './oauth.mjs';
+import { authError, latestLoginState, loginFifo, loginLogFile, loginStateFile, submitLoginCode } from './oauth.mjs';
 
 function runSessionHook() {
   let raw = '';
@@ -17,7 +17,7 @@ function runSessionHook() {
     if (long) {
       parts = (long[1] || '').trim().split(/\s+/).filter(Boolean);
     } else {
-      const match = /^\/(?:claude-roster|roster)-(status|limits|usage|dashboard|stats|doctor|fix|switch|accounts|login)(?:\s+(.*))?$/.exec(prompt);
+      const match = /^\/(?:claude-roster|roster)-(status|limits|usage|dashboard|stats|doctor|fix|switch|accounts|login|proxy)(?:\s+(.*))?$/.exec(prompt);
       if (!match) return;
       parts = [match[1], ...(match[2] || '').trim().split(/\s+/).filter(Boolean)];
     }
@@ -80,9 +80,10 @@ function runSessionHook() {
   /roster login <account>        re-authenticate an account; returns URL
   /roster login code [acct] <c>  submit the pasted OAuth code
   /roster switch <account>       print the exact /exit + resume command
+  /roster proxy                  show local proxy config
 Short aliases: /roster-status, /roster-limits, /roster-usage, /roster-dashboard,
                /roster-stats, /roster-doctor, /roster-fix, /roster-login,
-               /roster-switch <account>`,
+               /roster-proxy, /roster-switch <account>`,
 `claude-roster 会话内命令
   /roster status                 账号 / 等级 / 5h / 7d / 冷却
   /roster limits                 配额表
@@ -95,9 +96,10 @@ Short aliases: /roster-status, /roster-limits, /roster-usage, /roster-dashboard,
   /roster login <账号>           重新登录已有账号，返回 URL（不自动开浏览器）
   /roster login code [账号] <c>  提交手动粘贴的 OAuth code
   /roster switch <账号>          打印 /exit + resume 命令
+  /roster proxy                  查看本地代理配置
 短别名：/roster-status、/roster-limits、/roster-usage、/roster-dashboard、
         /roster-stats、/roster-doctor、/roster-fix、/roster-login、
-        /roster-switch <账号>`);
+        /roster-proxy、/roster-switch <账号>`);
       if (parts.includes('--all')) { block(help); return; }
       block(t(`claude-roster in-session
   /roster              accounts + quota overview
@@ -134,6 +136,7 @@ Short aliases: /roster-status, /roster-limits, /roster-usage, /roster-dashboard,
     if (sub === 'doctor') { block(runCli(['doctor'], 35_000)); return; }
     if (sub === 'fix') { block(runCli(['doctor', '--fix'], 35_000)); return; }
     if (sub === 'accounts') { block(runCli(['accounts', '--cached'])); return; }
+    if (sub === 'proxy') { block(runCli(['proxy'])); return; }
     if (sub === 'login') {
       if (parts[0] === 'code') {
         const rest = parts.slice(1);
@@ -257,20 +260,34 @@ Log: ${logFile}`,
       if (resolved === account) { block(t(`Already using ${accountAlias(resolved)}.`, `当前就是 ${accountAlias(resolved)}。`)); return; }
       const displayTarget = accountAlias(resolved);
       const transcript = event.transcript_path || '(current transcript)';
+      const problem = authError(resolved);
+      let warning = '';
+      if (problem) {
+        const onHold = /account_on_hold/i.test(String(problem.error || ''));
+        warning = '\n\n' + (onHold
+          ? t(`Warning: ${displayTarget} is currently on hold (subscription expired or restricted); switching to it will likely fail.
+Run claude-roster login ${displayTarget} first if you have restored access.`,
+`警告：${displayTarget} 当前处于受限状态（订阅到期或受限），切换过去很可能失败。
+如已恢复访问，请先运行 claude-roster login ${displayTarget}。`)
+          : t(`Warning: ${displayTarget} needs re-login (sign-in expired); switching to it will likely fail.
+Run claude-roster login ${displayTarget} first.`,
+`警告：${displayTarget} 需要重新登录（登录已失效），切换过去很可能失败。
+请先运行 claude-roster login ${displayTarget}。`));
+      }
       block(t(
 `To switch now:
   1. /exit
   2. ${prog} --account ${displayTarget} --resume ${transcript}
 
-The same conversation continues from the exact transcript.`,
+The same conversation continues from the exact transcript.${warning}`,
 `现在切到 ${displayTarget}：
   1. /exit
   2. ${prog} --account ${displayTarget} --resume ${transcript}
 
-同一个会话会从准确的 transcript 继续。`));
+同一个会话会从准确的 transcript 继续。${warning}`));
       return;
     }
-    block(t(`Unknown /roster command: ${sub}\nType /roster for help.`, `未知 /roster 命令：${sub}\n输入 /roster 查看帮助。`));
+    block(t(`Unknown /roster command: ${sub}\nType /roster help for commands.`, `未知 /roster 命令：${sub}\n输入 /roster help 查看命令。`));
   });
 }
 

@@ -234,8 +234,8 @@ References: [claude-pool](https://github.com/Kbastwad19/claude-pool),
 | `CLAUDE_ROSTER_ROOT` | state directory (default `~/.claude-roster`) |
 | `CLAUDE_ROSTER_CLAUDE_BIN` | Claude Code binary (default `claude`) |
 | `CLAUDE_ROSTER_PROXY` | default HTTP/SOCKS proxy (or use `claude-roster proxy set`) |
-| `CLAUDE_ROSTER_THRESHOLD` | 5h switch-away line (default 90) |
-| `CLAUDE_ROSTER_WEEKLY_THRESHOLD` | 7d switch-away line (default 90) |
+| `CLAUDE_ROSTER_THRESHOLD` | 5h switch-away line (default 100; e.g. set to 90 to switch early) |
+| `CLAUDE_ROSTER_WEEKLY_THRESHOLD` | 7d switch-away line (default 100; e.g. set to 90 to switch early) |
 | `CLAUDE_ROSTER_STRATEGY` | `best` / `priority` / `weekly-first` |
 | `CLAUDE_ROSTER_LANG` | `en` / `zh` |
 | `CLAUDE_ROSTER_PTY` | `0` disables the interactive PTY limit-dialog observer |

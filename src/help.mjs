@@ -105,8 +105,8 @@ Environment:
   CLAUDE_ROSTER_ACCOUNT=work
   CLAUDE_ROSTER_PROXY=http://127.0.0.1:7890
   CLAUDE_ROSTER_STRATEGY=best|priority|weekly-first
-  CLAUDE_ROSTER_THRESHOLD=90
-  CLAUDE_ROSTER_WEEKLY_THRESHOLD=90
+  CLAUDE_ROSTER_THRESHOLD=100       5h switch-away line (e.g. 90 to switch early)
+  CLAUDE_ROSTER_WEEKLY_THRESHOLD=100 7d switch-away line (defaults to 100)
   CLAUDE_ROSTER_LANG=en|zh
   CLAUDE_ROSTER_PTY=auto|0         0 = disable PTY limit-dialog observer
   CLAUDE_ROSTER_WATCHDOG_MS=120000 usage watchdog interval (ms)
@@ -154,8 +154,8 @@ subscriptions and never creates, shares, or extends one. Follow Anthropic's term
   CLAUDE_ROSTER_ACCOUNT=work          起始账号
   CLAUDE_ROSTER_PROXY=http://...      全局默认代理（也可 claude-roster proxy set）
   CLAUDE_ROSTER_STRATEGY=best|priority|weekly-first
-  CLAUDE_ROSTER_THRESHOLD=90           5h 切走阈值
-  CLAUDE_ROSTER_WEEKLY_THRESHOLD=90    7d 切走阈值
+  CLAUDE_ROSTER_THRESHOLD=100          5h 切走阈值（如设 90 可提前切换）
+  CLAUDE_ROSTER_WEEKLY_THRESHOLD=100   7d 切走阈值（默认 100）
   CLAUDE_ROSTER_LANG=en|zh             界面语言
   CLAUDE_ROSTER_PTY=auto|0             0 = 关闭 PTY 限额弹窗实时监听
   CLAUDE_ROSTER_WATCHDOG_MS=120000     用量兜底巡检间隔（毫秒）

@@ -1773,3 +1773,118 @@ test('doctor and doctor --json flag accounts with auth errors', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const statusline = fileURLToPath(new URL('../claude-roster-statusline.mjs', import.meta.url));
+
+function runStatusline(input, env) {
+  return spawnSync(process.execPath, [statusline], { env, input: JSON.stringify(input), encoding: 'utf8', timeout: 30000 });
+}
+
+function seedAccounts(root, names) {
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, 'accounts.json'), JSON.stringify(names));
+  for (const name of names) mkdirSync(join(root, 'accounts', name), { recursive: true });
+}
+
+test('statusline derives root from CLAUDE_CONFIG_DIR and resets expired cached windows', () => {
+  const { dir, env } = makeEnv();
+  try {
+    const root = join(dir, 'derived-root');
+    seedAccounts(root, ['work']);
+    writeFileSync(join(root, 'accounts-info.json'), JSON.stringify({ work: { prefix: 'work-prefix', planLabel: 'Max' } }));
+    mkdirSync(join(root, 'usage'), { recursive: true });
+    const nowSec = Math.floor(Date.now() / 1000);
+    const usageFile = join(root, 'usage', 'work.json');
+    writeFileSync(usageFile, JSON.stringify({
+      five_hour: 42, five_hour_reset_at: nowSec + 3600,
+      seven_day: 17, seven_day_reset_at: nowSec + 86400,
+    }));
+    const slEnv = { ...env, CLAUDE_CONFIG_DIR: join(root, 'accounts', 'work') };
+    delete slEnv.CLAUDE_ROSTER_ROOT;
+    delete slEnv.CLAUDE_POOL_ROOT;
+
+    let result = runStatusline({ session_id: 's1' }, slEnv);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /work-prefix · Max/);
+    assert.match(result.stdout, /5h \S+ 42%/);
+    assert.match(result.stdout, /7d \S+ 17%/);
+
+    // Expired cached windows render as reset instead of a stale `98% ↻now`.
+    writeFileSync(usageFile, JSON.stringify({
+      five_hour: 98, five_hour_reset_at: nowSec - 60,
+      seven_day: 97, seven_day_reset_at: (nowSec - 60) * 1000,
+    }));
+    result = runStatusline({ session_id: 's1' }, slEnv);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /5h \S+ 0%/);
+    assert.match(result.stdout, /7d \S+ 0%/);
+    assert.doesNotMatch(result.stdout, /98%|97%|↻now/);
+    assert.deepEqual(readdirSync(join(root, 'usage')).filter(f => f.startsWith('.tmp-')), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('session hook: /roster proxy, switch auth warning, unknown command hint', () => {
+  const { dir, env } = makeEnv();
+  try {
+    const root = env.CLAUDE_ROSTER_ROOT;
+    seedAccounts(root, ['a', 'b']);
+
+    for (const prompt of ['/roster proxy', '/roster-proxy']) {
+      const result = runSession(prompt, env);
+      assert.equal(result.status, 0, result.stderr);
+      const out = JSON.parse(result.stdout);
+      assert.equal(out.decision, 'block');
+      assert.match(out.reason, /^claude-roster\ndefault: /, prompt);
+      assert.match(out.reason, /\n {2}a → \S/, prompt);
+      assert.match(out.reason, /\n {2}b → \S/, prompt);
+    }
+
+    let result = runSession('/roster help --all', env);
+    assert.match(JSON.parse(result.stdout).reason, /\/roster proxy/);
+
+    const hookEnv = { ...env, CLAUDE_CONFIG_DIR: join(root, 'accounts', 'a') };
+    result = runSession('/roster switch b', hookEnv);
+    assert.doesNotMatch(JSON.parse(result.stdout).reason, /Warning/);
+
+    writeAuthError(root, 'b', 'HTTP 403: {"error":{"type":"account_on_hold"}}');
+    result = runSession('/roster switch b', hookEnv);
+    let reason = JSON.parse(result.stdout).reason;
+    assert.match(reason, /--account b --resume/);
+    assert.match(reason, /Warning: b is currently on hold/);
+    assert.match(reason, /claude-roster login b/);
+
+    writeAuthError(root, 'b', 'Refresh token not found');
+    reason = JSON.parse(runSession('/roster switch b', hookEnv).stdout).reason;
+    assert.match(reason, /Warning: b needs re-login/);
+
+    reason = JSON.parse(runSession('/roster nope', env).stdout).reason;
+    assert.match(reason, /Unknown \/roster command: nope/);
+    assert.match(reason, /Type \/roster help for commands\./);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('dashboard --once --json reports on_hold and relogin status', () => {
+  const { dir, env } = makeEnv();
+  try {
+    const root = env.CLAUDE_ROSTER_ROOT;
+    seedAccounts(root, ['a', 'b', 'c']);
+    writeAuthError(root, 'a', 'HTTP 403: {"error":{"type":"account_on_hold"}}');
+    writeAuthError(root, 'b', 'auth_error: Refresh token not found');
+    let result = run(['dashboard', '--once', '--json'], env);
+    assert.equal(result.status, 0, result.stderr);
+    const rows = JSON.parse(result.stdout).accounts;
+    assert.deepEqual(rows.map(row => [row.name, row.status]), [['a', 'on_hold'], ['b', 'relogin'], ['c', 'standby']]);
+
+    result = run(['dashboard', '--once'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /on hold/);
+    assert.match(result.stdout, /re-login/);
+    assert.doesNotMatch(result.stdout, /on hold login|re-login login/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

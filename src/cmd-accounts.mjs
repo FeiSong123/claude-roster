@@ -330,6 +330,9 @@ export function cmdDashboard() {
       const usage = usageData || {};
       const until = Number(state.accounts?.[name]?.cooldown_until || 0);
       const active = leaseAlive(state.accounts?.[name]?.lease);
+      const onHold = !!authProblem && /account_on_hold/i.test(String(authProblem.error || ''));
+      const status = authProblem ? (onHold ? 'on_hold' : 'relogin')
+        : until > Date.now() ? 'cooldown' : active ? 'active' : 'standby';
       return {
         name,
         who: meta.prefix || meta.email || name,
@@ -337,7 +340,7 @@ export function cmdDashboard() {
         usage,
         stale,
         auth_error: authProblem?.error || null,
-        status: until > Date.now() ? 'cooldown' : active ? 'active' : 'standby',
+        status,
         cooldown_until: until > Date.now() ? until : null,
         active,
       };
@@ -366,10 +369,15 @@ export function cmdDashboard() {
     rows.forEach((row, index) => {
       const five = cell(row.usage, 'five_hour', 'five_hour_reset_at');
       const week = cell(row.usage, 'seven_day', 'seven_day_reset_at');
-      let status = row.status === 'active' ? paint('32', 'active') : row.status === 'standby' ? paint('90', 'standby') : paint('31', row.status);
-      if (row.cooldown_until) status = paint('31', `cool ↻${resetLabel(Math.floor(row.cooldown_until / 1000))}`);
+      let status = row.status === 'active' ? paint('32', 'active')
+        : row.status === 'standby' ? paint('90', 'standby')
+          : row.status === 'on_hold' ? paint('31', 'on hold')
+            : row.status === 'relogin' ? paint('31', 're-login')
+              : paint('31', row.status);
+      const authStatus = row.status === 'on_hold' || row.status === 'relogin';
+      if (row.cooldown_until && !authStatus) status = paint('31', `cool ↻${resetLabel(Math.floor(row.cooldown_until / 1000))}`);
       if (row.stale) status += paint('33', ' *');
-      if (row.auth_error) status += paint('31', ' login');
+      if (row.auth_error && !authStatus) status += paint('31', ' login');
       if (usageLimited(row.usage, threshold5, threshold7)) status += paint('1;31', ' !');
       lines.push(
         `${String(index + 1).padEnd(2)} ${String(row.who).slice(0, 20).padEnd(21)} ` +
@@ -382,7 +390,7 @@ export function cmdDashboard() {
       lines.push(t('* usage cache older than 24h', '* 用量缓存超过 24 小时'));
     }
     if (rows.some(row => row.auth_error)) {
-      lines.push(t('login = sign-in expired; run claude-roster login <account>', 'login = 登录已失效；运行 claude-roster login <账号>'));
+      lines.push(t('on hold / re-login = account unavailable; run claude-roster login <account>', 'on hold / re-login = 账号不可用；运行 claude-roster login <账号>'));
     }
     lines.push(t(
       `${rows.length} accounts · ${cooled} cooling · usage from local cache · ${once ? 'one-shot' : `refresh every ${interval / 1000}s · Ctrl-C to quit`}`,

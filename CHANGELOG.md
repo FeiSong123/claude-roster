@@ -7,6 +7,7 @@ All notable changes to `claude-roster` are documented here.
 ### Added
 - **Shell completion (`claude-roster completion bash|zsh`)**: prints a self-contained completion script for subcommands, common flags, `proxy`/`session`/`completion` sub-options, and dynamic account names; works via `eval "$(claude-roster completion zsh)"` or as an `fpath` file.
 - **`doctor --json`**: emits a clean `{ ok, root, launcher, proxies, accounts, last, issues }` object (exit code 1 when issues are found).
+- **`/roster proxy`** (alias `/roster-proxy`): shows the local proxy config in-session; `/roster switch <account>` now warns when the target is on hold or needs re-login.
 
 ### Changed
 - **Modular `src/` architecture**: split the monolithic script into 14 cohesive, zero-dependency ESM modules (`env`, `state`, `config`, `oauth`, `hooks`, `usage`, `sessions`, `session-hook`, `supervisor`, `help`, `cmd-accounts`, `cmd-sessions`, `cmd-ops`, `cmd-pi`) with an acyclic dependency graph.
@@ -16,6 +17,9 @@ All notable changes to `claude-roster` are documented here.
 ### Fixed
 - **Account selection skips auth-broken accounts**: accounts with a recorded auth error (`account_on_hold`, refresh token missing/revoked) are skipped without spending the startup refresh budget; a requested `--account` that is skipped prints why and which account is used instead, and when no recoverable account remains the supervisor fails fast with `login <account>` guidance instead of waiting forever.
 - **`doctor` reports auth problems**: flags on-hold / re-login accounts and expired credentials without a refresh token as actionable issues.
+- **Statusline**: cached 5h/7d windows whose reset time has passed render as reset (0%) instead of a stale `98% ↻now`; the roster root now falls back to the `CLAUDE_CONFIG_DIR` parent, then `~/.claude-roster` / legacy `~/.claude-pool`; failed cache writes no longer leave `.tmp-*` files; default threshold aligned to 100.
+- **`dashboard`**: status is now `on_hold` / `relogin` for auth-broken accounts, matching `accounts`.
+- **`/roster <unknown>`** now points to `/roster help`; docs list the `CLAUDE_ROSTER_THRESHOLD` / `CLAUDE_ROSTER_WEEKLY_THRESHOLD` default as 100.
 
 ## 0.3.0 — 2026-12-16
 

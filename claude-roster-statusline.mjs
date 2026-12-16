@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // claude-roster statusline — account prefix + plan + 5h/7d usage.
 // Node-only so it works on macOS, Linux, and Windows.
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -22,7 +22,11 @@ let weekReset = limits.seven_day?.resets_at;
 // an inherited CLAUDE_ROSTER_ACCOUNT_NAME can belong to an outer session.
 const configDir = process.env.CLAUDE_CONFIG_DIR || '';
 const account = (/[\\/]accounts[\\/]([^\\/]+)$/.exec(configDir)?.[1]) || process.env.CLAUDE_ROSTER_ACCOUNT_NAME;
-const root = process.env.CLAUDE_ROSTER_ROOT || process.env.CLAUDE_POOL_ROOT || join(homedir(), '.claude-roster');
+const rootFromConfigDir = /^(.+)[\\/]accounts[\\/][^\\/]+$/.exec(configDir)?.[1] || '';
+const primaryRoot = join(homedir(), '.claude-roster');
+const legacyRoot = join(homedir(), '.claude-pool');
+const root = process.env.CLAUDE_ROSTER_ROOT || process.env.CLAUDE_POOL_ROOT || rootFromConfigDir ||
+  (existsSync(primaryRoot) ? primaryRoot : existsSync(legacyRoot) ? legacyRoot : primaryRoot);
 const eventDir = process.env.CLAUDE_ROSTER_EVENT_DIR;
 
 let lang = String(process.env.CLAUDE_ROSTER_LANG || '').toLowerCase();
@@ -42,9 +46,14 @@ function writePrivate(path, value) {
   const directory = dirname(path);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const tmp = join(directory, `.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
-  writeFileSync(tmp, value, { mode: 0o600 });
-  try { chmodSync(tmp, 0o600); } catch { /* Windows */ }
-  renameSync(tmp, path);
+  try {
+    writeFileSync(tmp, value, { mode: 0o600 });
+    try { chmodSync(tmp, 0o600); } catch { /* Windows */ }
+    renameSync(tmp, path);
+  } catch (error) {
+    try { rmSync(tmp, { force: true }); } catch { /* best effort */ }
+    throw error;
+  }
 }
 
 function readJson(path, fallback) {
@@ -87,13 +96,31 @@ const accountInfo = account ? readJson(join(root, 'accounts-info.json'), {})?.[a
 const curFive = five;
 const curWeek = week;
 
+// A cached window whose reset time has passed is stale: the quota has reset.
+function windowExpired(resetAt) {
+  const raw = Number(resetAt);
+  if (!Number.isFinite(raw) || raw <= 0) return false;
+  const ms = raw > 1e12 ? raw : raw * 1000;
+  return ms <= Date.now();
+}
+
 if (!isNum(five) && isNum(cached.five_hour)) {
-  five = cached.five_hour;
-  fiveReset = cached.five_hour_reset_at;
+  if (windowExpired(cached.five_hour_reset_at)) {
+    five = 0;
+    fiveReset = null;
+  } else {
+    five = cached.five_hour;
+    fiveReset = cached.five_hour_reset_at;
+  }
 }
 if (!isNum(week) && isNum(cached.seven_day)) {
-  week = cached.seven_day;
-  weekReset = cached.seven_day_reset_at;
+  if (windowExpired(cached.seven_day_reset_at)) {
+    week = 0;
+    weekReset = null;
+  } else {
+    week = cached.seven_day;
+    weekReset = cached.seven_day_reset_at;
+  }
 }
 
 // Only refresh with values Claude Code actually reported. Writing nulls here
@@ -144,8 +171,8 @@ let line = paint('1;36', displayName + (plan ? ` · ${plan}` : ''));
 line += paint('2', ' │ ') + (segments.length ? segments.join(paint('2', ' │ ')) : paint('2', text.usage));
 process.stdout.write(line + '\n');
 
-let threshold = Number(process.env.CLAUDE_ROSTER_THRESHOLD || 90);
-if (!Number.isFinite(threshold)) threshold = 90;
+let threshold = Number(process.env.CLAUDE_ROSTER_THRESHOLD || 100);
+if (!Number.isFinite(threshold)) threshold = 100;
 let weekly = Number(process.env.CLAUDE_ROSTER_WEEKLY_THRESHOLD || threshold);
 if (!Number.isFinite(weekly)) weekly = threshold;
 
