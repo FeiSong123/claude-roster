@@ -11,7 +11,7 @@ import {
   claudeBin, ensureDir, isWin, logDir, note, readJson, usageDir, writeJsonAtomic,
 } from './env.mjs';
 import { leaseAlive, profile, readState } from './state.mjs';
-import { usageProxy } from './config.mjs';
+import { redactProxyUrl, usageProxy } from './config.mjs';
 
 const OAUTH_CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
 const OAUTH_TOKEN_URL = 'https://platform.claude.com/v1/oauth/token';
@@ -339,7 +339,7 @@ async function refreshOAuth(name, staleOAuth) {
       const proxy = usageProxy(name);
       if (proxy) args.push('--proxy', proxy);
       args.push(OAUTH_TOKEN_URL);
-      if (debug) note(`[oauth] ${name}: POST token endpoint proxy=${proxy || '(none)'}`);
+      if (debug) note(`[oauth] ${name}: POST token endpoint proxy=${redactProxyUrl(proxy) || '(none)'}`);
       const out = await curlExecAsync(args, {
         encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, timeout: 30_000,
       });
