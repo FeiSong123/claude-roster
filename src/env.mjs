@@ -62,6 +62,8 @@ export function shQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
+export const VERSION = '0.4.0';
+
 export function toolVersion() {
   const dirs = [here];
   try {
@@ -75,7 +77,7 @@ export function toolVersion() {
       if (version) return version;
     } catch { /* try the next location */ }
   }
-  return 'dev';
+  return VERSION;
 }
 
 export const lang = (() => {

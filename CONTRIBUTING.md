@@ -17,7 +17,12 @@ src/
 ├── usage.mjs                  Usage cache math, API polling, candidate ranking, login finalization
 ├── sessions.mjs               Cross-account hard-linked sessions, transcript parsing, tmux panes
 ├── session-hook.mjs           In-session /roster* UserPromptSubmit hook (0 tokens)
-└── supervisor.mjs             L2 failover loop (hooks + PTY dialog observer + async watchdog)
+├── supervisor.mjs             L2 failover loop (hooks + PTY dialog observer + async watchdog)
+├── help.mjs                   Bilingual CLI help and per-subcommand usage screens
+├── cmd-accounts.mjs           Account lifecycle & quota views (login, accounts, status, dashboard, usage, rename, remove)
+├── cmd-sessions.mjs           Session commands (session, stats, sync, sessions, panes, adopt, prepare)
+├── cmd-ops.mjs                Operations & diagnostics (proxy, doctor, log)
+└── cmd-pi.mjs                 Optional pi launcher on the subscription pool
 test/cli.test.mjs              End-to-end CLI integration & regression suite
 ```
 

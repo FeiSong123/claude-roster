@@ -21,6 +21,7 @@
     "claude-roster-statusline.mjs",
     "src",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {
