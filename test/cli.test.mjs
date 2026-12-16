@@ -1615,6 +1615,13 @@ test('every subcommand supports --help and accounts --json reports on_hold statu
     assert.equal(tableRes.status, 0, tableRes.stderr);
     assert.match(tableRes.stdout, /alice-pro!/);
     assert.match(tableRes.stdout, /on hold/);
+
+    // Verify mirrored runtime/ copy includes src/ modules and runs standalone.
+    assert.ok(existsSync(join(env.CLAUDE_ROSTER_ROOT, 'runtime', 'src', 'supervisor.mjs')));
+    const rtEntry = join(env.CLAUDE_ROSTER_ROOT, 'runtime', 'claude-roster.mjs');
+    const rtRes = spawnSync(process.execPath, [rtEntry, 'accounts', '--cached', '--json'], { env, encoding: 'utf8' });
+    assert.equal(rtRes.status, 0, rtRes.stderr);
+    assert.equal(JSON.parse(rtRes.stdout).accounts[0].name, 'alice-pro');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

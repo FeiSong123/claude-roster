@@ -1,6 +1,6 @@
 {
   "name": "claude-roster",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Multi-account roster and automatic failover supervisor for Claude Code official subscriptions",
   "author": "claude-roster contributors",
   "homepage": "https://github.com/FeiSong123/claude-roster#readme",
@@ -19,6 +19,7 @@
     "claude-roster.mjs",
     "claude-roster-hook.mjs",
     "claude-roster-statusline.mjs",
+    "src",
     "README.md",
     "LICENSE"
   ],
@@ -35,7 +36,7 @@
   ],
   "license": "MIT",
   "scripts": {
-    "check": "node --check claude-roster.mjs && node --check claude-roster-hook.mjs && node --check claude-roster-statusline.mjs && node --check test/cli.test.mjs",
+    "check": "node --check claude-roster.mjs && node --check claude-roster-hook.mjs && node --check claude-roster-statusline.mjs && node --check test/cli.test.mjs && for f in src/*.mjs; do node --check \"$f\" || exit 1; done",
     "test": "node --test test/cli.test.mjs"
   }
 }

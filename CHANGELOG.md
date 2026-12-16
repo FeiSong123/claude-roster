@@ -2,6 +2,13 @@
 
 All notable changes to `claude-roster` are documented here.
 
+## 0.4.0 — 2026-12-16
+
+### Changed
+- **Modular `src/` architecture**: split the monolithic script into 9 cohesive, zero-dependency ESM modules (`src/env.mjs`, `src/state.mjs`, `src/config.mjs`, `src/oauth.mjs`, `src/hooks.mjs`, `src/usage.mjs`, `src/sessions.mjs`, `src/session-hook.mjs`, `src/supervisor.mjs`) with an acyclic dependency graph.
+- **Self-contained `runtime/` mirroring**: `runtimePaths()` now mirrors `src/*.mjs` alongside the entrypoint under `~/.claude-roster/runtime/`, keeping hooks and `/roster` commands durable across `npx` cache cleanups and upgrades.
+- **Interactive first-run onboarding**: running `claude-roster` on an interactive TTY with no accounts configured offers to launch `login` immediately (non-TTY scripts keep fast exit-1 quickstart).
+
 ## 0.3.0 — 2026-12-16
 
 ### Added
