@@ -6,11 +6,16 @@ All notable changes to `claude-roster` are documented here.
 
 ### Added
 - **Shell completion (`claude-roster completion bash|zsh`)**: prints a self-contained completion script for subcommands, common flags, `proxy`/`session`/`completion` sub-options, and dynamic account names; works via `eval "$(claude-roster completion zsh)"` or as an `fpath` file.
+- **`doctor --json`**: emits a clean `{ ok, root, launcher, proxies, accounts, last, issues }` object (exit code 1 when issues are found).
 
 ### Changed
 - **Modular `src/` architecture**: split the monolithic script into 14 cohesive, zero-dependency ESM modules (`env`, `state`, `config`, `oauth`, `hooks`, `usage`, `sessions`, `session-hook`, `supervisor`, `help`, `cmd-accounts`, `cmd-sessions`, `cmd-ops`, `cmd-pi`) with an acyclic dependency graph.
 - **Self-contained `runtime/` mirroring**: `runtimePaths()` now mirrors `src/*.mjs` alongside the entrypoint under `~/.claude-roster/runtime/`, keeping hooks and `/roster` commands durable across `npx` cache cleanups and upgrades.
 - **Interactive first-run onboarding**: running `claude-roster` on an interactive TTY with no accounts configured offers to launch `login` immediately (non-TTY scripts keep fast exit-1 quickstart).
+
+### Fixed
+- **Account selection skips auth-broken accounts**: accounts with a recorded auth error (`account_on_hold`, refresh token missing/revoked) are skipped without spending the startup refresh budget; a requested `--account` that is skipped prints why and which account is used instead, and when no recoverable account remains the supervisor fails fast with `login <account>` guidance instead of waiting forever.
+- **`doctor` reports auth problems**: flags on-hold / re-login accounts and expired credentials without a refresh token as actionable issues.
 
 ## 0.3.0 — 2026-12-16
 

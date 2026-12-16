@@ -125,6 +125,9 @@ async function rankAccountCandidates(names, { threshold5, threshold7, strategy, 
   const refreshable = names.filter(name => {
     const until = Math.max(cooldown.get(name) || 0, Number(state.accounts?.[name]?.cooldown_until || 0));
     if (until > Date.now()) return false;
+    // Accounts flagged on-hold / needing re-login are not worth the startup
+    // budget; explicit `usage` and `login` commands still handle them.
+    if (authError(name)) return false;
     const usage = readUsage(name);
     if (usageLimited(usage, threshold5, threshold7)) return false;
     if (usage && Date.now() - usageApiUpdatedAt(usage) < maxApiAge) return false;
@@ -148,6 +151,16 @@ async function rankAccountCandidates(names, { threshold5, threshold7, strategy, 
     const until = Math.max(cooldown.get(name) || 0, Number(state.accounts?.[name]?.cooldown_until || 0));
     if (until > Date.now()) return { name, skip: 'cooldown', until };
     const leased = leaseAlive(state.accounts?.[name]?.lease);
+    const problem = authError(name);
+    if (problem) {
+      return {
+        name,
+        skip: /account_on_hold/i.test(String(problem.error || '')) ? 'on-hold' : 'auth-error',
+        until: Date.now() + 30 * 60 * 1000,
+        leased,
+        authError: problem.error,
+      };
+    }
     const status = await inspectAccountFast(name);
     if (!status) return { name, skip: 'unknown', until: Date.now() + 30_000, leased };
     if (!isPaidAccount(status)) return { name, skip: 'not-paid', until: Date.now() + 30 * 60 * 1000, leased };
@@ -179,7 +192,7 @@ async function rankAccountCandidates(names, { threshold5, threshold7, strategy, 
   });
 
   const skipped = checked.filter(item => item.skip);
-  if (skipped.some(item => item.skip === 'not-paid' || item.skip === 'unknown')) {
+  if (skipped.some(item => ['not-paid', 'unknown', 'auth-error', 'on-hold'].includes(item.skip))) {
     logEvent({ event: 'accounts_skipped', skipped: skipped.map(item => `${item.name}:${item.skip}`).join(',') });
   }
   return { available, skipped };

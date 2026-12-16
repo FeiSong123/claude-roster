@@ -46,8 +46,8 @@ export function showSubcommandHelp(cmd) {
       `Usage: ${prog} prepare [cwd]\n\nPre-seed project trust, onboarding, and bypass settings across all accounts.`,
       `用法: ${prog} prepare [目录]\n\n为所有账号预置指定目录的 trust、onboarding 与 bypass 状态。`),
     doctor: t(
-      `Usage: ${prog} doctor [--fix]\n\nVerify proxies, accounts, credentials, and hooks; pass --fix to auto-repair.`,
-      `用法: ${prog} doctor [--fix]\n\n检查代理、账号、凭证与 hooks；加 --fix 自动修复。`),
+      `Usage: ${prog} doctor [--fix] [--json]\n\nVerify proxies, accounts, credentials (incl. on-hold / re-login), and hooks; pass --fix to auto-repair, --json for machine-readable output.`,
+      `用法: ${prog} doctor [--fix] [--json]\n\n检查代理、账号、凭证（含暂停/需重新登录）与 hooks；加 --fix 自动修复，--json 输出机器可读结果。`),
     log: t(
       `Usage: ${prog} log [-n N] [--json]\n\nShow recent switch, cooldown, and selection events.`,
       `用法: ${prog} log [-n 条数] [--json]\n\n查看最近的选号、冷却与切号日志。`),
@@ -97,7 +97,7 @@ Sessions:
   ${prog} session install|remove [--config DIR]  /roster in any Claude session
 
 Diagnostics:
-  ${prog} doctor [--fix]         check and repair hooks/statusline/trust
+  ${prog} doctor [--fix] [--json] check and repair hooks/statusline/trust
   ${prog} log [-n N] [--json]
   ${prog} completion bash|zsh    print shell completion script
 
@@ -146,7 +146,7 @@ subscriptions and never creates, shares, or extends one. Follow Anthropic's term
   ${prog} prepare [cwd]          预置所有账号的 trust/onboarding（切号不弹窗）
 
 诊断:
-  ${prog} doctor [--fix]        检查并自动修复 hooks/statusline/trust
+  ${prog} doctor [--fix] [--json] 检查并自动修复 hooks/statusline/trust
   ${prog} log [-n N] [--json]
   ${prog} completion bash|zsh    输出 shell 补全脚本
 

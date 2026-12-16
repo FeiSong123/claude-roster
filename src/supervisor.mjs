@@ -23,6 +23,17 @@ import {
 } from './sessions.mjs';
 import { lastSessionDir, lastSessionFile } from './env.mjs';
 
+function skipReason(item) {
+  switch (item.skip) {
+    case 'on-hold': return t('account on hold', '账号已被暂停') + (item.authError ? ` — ${item.authError}` : '');
+    case 'auth-error': return t('needs re-login', '需要重新登录') + (item.authError ? ` — ${item.authError}` : '');
+    case 'not-paid': return t('no Pro/Max/Ultra subscription', '没有 Pro/Max/Ultra 订阅');
+    case 'limited': return t('usage limit reached', '额度已用尽');
+    case 'cooldown': return t('cooling down', '冷却中');
+    default: return item.skip;
+  }
+}
+
 export function runSupervisor(forwardedArgs) {
   const names = accounts();
   // Flags that shape how Claude Code runs, and can therefore be replayed when
@@ -517,6 +528,18 @@ export function runSupervisor(forwardedArgs) {
       if (unpaid.length && unpaid.length === skipped.length) {
         fail(t(`No Pro/Max/Ultra account found (${unpaid.map(item => item.name).join(', ')}). Add one: ${prog} login`, `没有找到 Pro/Max/Ultra 账号（${unpaid.map(item => item.name).join('，')}）。请运行 ${prog} login 添加。`));
       }
+      // Unpaid and auth-broken accounts cannot recover by waiting; if every
+      // skipped account is one of those (and at least one needs re-login),
+      // fail fast with an actionable message instead of looping forever.
+      const unrecoverable = ['not-paid', 'auth-error', 'on-hold'];
+      if (skipped.length && skipped.every(item => unrecoverable.includes(item.skip)) &&
+          skipped.some(item => item.skip === 'auth-error' || item.skip === 'on-hold')) {
+        const lines = skipped.map(item => `  - ${item.name}: ${skipReason(item)}`).join('\n');
+        fail(t(
+          `No usable account:\n${lines}\nRe-authenticate with: ${prog} login <account>   (or inspect: ${prog} accounts)`,
+          `没有可用账号：\n${lines}\n请运行 ${prog} login <账号> 重新登录（或用 ${prog} accounts 查看）`,
+        ));
+      }
       const now = Date.now();
       const next = skipped.length
         ? Math.min(...skipped.map(item => Number(item.until) || now + 30_000))
@@ -529,6 +552,13 @@ export function runSupervisor(forwardedArgs) {
       return;
     }
     const choice = (preferred && available.find(item => item.name === preferred)) || available[0];
+    if (preferred && choice.name !== preferred) {
+      const missed = skipped.find(item => item.name === preferred);
+      if (missed) {
+        note(t(`Requested account ${preferred} skipped (${skipReason(missed)}); using ${choice.name} instead`,
+          `请求的账号 ${preferred} 已跳过（${skipReason(missed)}），改用 ${choice.name}`));
+      }
+    }
     preferred = null;
     const previousName = currentName;
     const name = choice.name;

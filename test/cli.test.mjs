@@ -1658,3 +1658,118 @@ test('completion prints bash/zsh scripts and rejects unsupported shells', () => 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function writeAuthError(root, name, error) {
+  const usageDir = join(root, 'usage');
+  mkdirSync(usageDir, { recursive: true });
+  writeFileSync(join(usageDir, `${name}.auth-error.json`), JSON.stringify({ error, at: Date.now() }));
+}
+
+function writeFreshUsage(root, name, pct) {
+  const usageDir = join(root, 'usage');
+  mkdirSync(usageDir, { recursive: true });
+  const now = Date.now();
+  writeFileSync(join(usageDir, `${name}.json`), JSON.stringify({
+    five_hour: pct, seven_day: pct,
+    five_hour_reset_at: Math.floor(now / 1000) + 3600,
+    seven_day_reset_at: Math.floor(now / 1000) + 86400,
+    api_updated_at: now, updated_at: now, source: 'api',
+  }));
+}
+
+test('selection skips an account with a recorded auth error and picks the healthy sibling', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, fake } = makeFailoverEnv();
+  try {
+    const root = env.CLAUDE_ROSTER_ROOT;
+    // a has the lowest usage and would normally win; its auth is broken.
+    writeFreshUsage(root, 'a', 5);
+    writeFreshUsage(root, 'b', 60);
+    writeAuthError(root, 'a', 'HTTP 403: {"error":{"type":"account_on_hold"}}');
+    let result = run(['run'], { ...env, FAKE_MODE: 'noop', CLAUDE_ROSTER_CLAUDE_BIN: fake });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    let lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    assert.ok(lines[0].startsWith('ACCOUNT=b '), `expected b when a is on hold; got ${lines.join('\n')}`);
+    assert.ok(!lines.some(line => line.startsWith('ACCOUNT=a ')), lines.join('\n'));
+
+    // An explicitly requested account that needs re-login is skipped with a note.
+    rmSync(env.FAKE_LOG, { force: true });
+    writeAuthError(root, 'a', 'Refresh token not found');
+    result = run(['run', '--account', 'a'], { ...env, FAKE_MODE: 'noop', CLAUDE_ROSTER_CLAUDE_BIN: fake });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    assert.ok(lines[0].startsWith('ACCOUNT=b '), `expected b instead of requested a; got ${lines.join('\n')}`);
+    assert.match(result.stderr + result.stdout, /Requested account a skipped \(needs re-login.*\); using b instead/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('selection fails fast when every account has a recorded auth error', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, fake } = makeFailoverEnv();
+  try {
+    const root = env.CLAUDE_ROSTER_ROOT;
+    writeAuthError(root, 'a', 'HTTP 403: account_on_hold');
+    writeAuthError(root, 'b', 'Refresh token not found');
+    const started = Date.now();
+    const result = spawnSync(process.execPath, [cli, 'run'], {
+      env: { ...env, FAKE_MODE: 'noop', CLAUDE_ROSTER_CLAUDE_BIN: fake }, encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(result.signal, null, 'supervisor hung instead of failing fast');
+    assert.notEqual(result.status, 0, result.stderr + result.stdout);
+    assert.ok(Date.now() - started < 30000);
+    const output = result.stderr + result.stdout;
+    assert.match(output, /a: account on hold/);
+    assert.match(output, /b: needs re-login/);
+    assert.match(output, /login <account>/);
+    assert.ok(!existsSync(env.FAKE_LOG), 'no account should have been launched');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('doctor and doctor --json flag accounts with auth errors', () => {
+  const { dir, env } = makeEnv();
+  try {
+    const root = env.CLAUDE_ROSTER_ROOT;
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'accounts.json'), JSON.stringify(['a', 'b']));
+    for (const name of ['a', 'b']) {
+      const profileDir = join(root, 'accounts', name);
+      mkdirSync(profileDir, { recursive: true });
+      writeFileSync(join(profileDir, '.credentials.json'), JSON.stringify({
+        claudeAiOauth: { accessToken: `${name}-access`, refreshToken: `${name}-refresh`, expiresAt: 4102444800000 },
+      }));
+    }
+    let result = run(['doctor', '--fix'], env);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.match(result.stdout, /All checks passed/);
+
+    result = run(['doctor', '--json'], env);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    let report = JSON.parse(result.stdout);
+    assert.equal(report.ok, true);
+    assert.deepEqual(report.issues, []);
+    assert.deepEqual(report.accounts.map(item => item.name), ['a', 'b']);
+
+    writeAuthError(root, 'a', 'HTTP 403: {"error":{"type":"account_on_hold"}}');
+    writeAuthError(root, 'b', 'auth_error: Refresh token not found');
+    result = run(['doctor'], env);
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    assert.match(result.stdout, /\[a\].*on hold/);
+    assert.match(result.stdout, /\[b\].*re-login/);
+    assert.match(result.stdout, /a is on hold: renew the subscription then run .* login a/);
+    assert.match(result.stdout, /b needs re-login: run .* login b/);
+
+    result = run(['doctor', '--json'], env);
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    report = JSON.parse(result.stdout);
+    assert.equal(report.ok, false);
+    assert.equal(report.issues.length, 2, JSON.stringify(report.issues));
+    const [a, b] = report.accounts;
+    assert.equal(a.authError.onHold, true);
+    assert.equal(b.authError.onHold, false);
+    assert.match(b.authError.error, /Refresh token not found/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -7,7 +7,7 @@ import {
 } from './env.mjs';
 import { accountAlias, configuredAccounts, leaseAlive, readState, resolveAccount } from './state.mjs';
 import { proxyForAccount, readConfig, validProxyUrl, writeConfig } from './config.mjs';
-import { credentialsFor, curlExec } from './oauth.mjs';
+import { authError, credentialsFor, curlExec, oauthExpired } from './oauth.mjs';
 import { hookStatus, inspectAccount, installHook, isPaidAccount, prepareAccount } from './hooks.mjs';
 import { readUsage, usageDisplay } from './usage.mjs';
 import { linkSessionsInto, readLastSession } from './sessions.mjs';
@@ -92,24 +92,31 @@ Supported schemes: http://, https://, socks5://, socks5h://`, `用法：
 export async function cmdDoctor() {
   const args = process.argv.slice(3);
   const fix = args.includes('--fix');
+  const json = args.includes('--json');
+  // In --json mode stdout carries only the final JSON object.
+  const say = json ? () => {} : (...line) => console.log(...line);
   const names = configuredAccounts();
   const state = readState();
   const issues = [];
-  console.log(`root:    ${root}`);
-  console.log(`launcher: ${hasWrapper ? wrapper : `${claudeBin} (direct)`}`);
+  const report = {
+    ok: true, root, launcher: hasWrapper ? wrapper : claudeBin,
+    proxies: [], accounts: [], last: null, issues,
+  };
+  say(`root:    ${root}`);
+  say(`launcher: ${hasWrapper ? wrapper : `${claudeBin} (direct)`}`);
   if (!hasWrapper) {
     try { execFileSync(claudeBin, ['--version'], { stdio: 'ignore', timeout: 10000 }); }
     catch { issues.push(t(`Cannot find Claude Code: ${claudeBin}`, `找不到 Claude Code: ${claudeBin}`)); }
   }
-  console.log(`accounts: ${names.length ? names.map(accountAlias).join(', ') : t('(none yet)', '(还没有账号)')}`);
+  say(`accounts: ${names.length ? names.map(accountAlias).join(', ') : t('(none yet)', '(还没有账号)')}`);
   if (fix && names.length) {
     ensureDir(root);
     for (const name of names) installHook(name);
     for (const name of names) prepareAccount(name, process.cwd(), null, names, true);
     for (const name of names) linkSessionsInto(name);
-    console.log(t('Auto-repair: hooks / statusline / trust / onboarding / session links', '自动修复: hooks / statusline / trust / onboarding / 会话链接'));
+    say(t('Auto-repair: hooks / statusline / trust / onboarding / session links', '自动修复: hooks / statusline / trust / onboarding / 会话链接'));
   } else if (fix) {
-    console.log(t(`Auto-repair skipped: no accounts yet; run ${prog} login`, `自动修复跳过: 还没有账号，先运行 ${prog} login`));
+    say(t(`Auto-repair skipped: no accounts yet; run ${prog} login`, `自动修复跳过: 还没有账号，先运行 ${prog} login`));
   }
   const proxyTargets = new Map();
   const addProxyTarget = (url, label) => {
@@ -128,54 +135,99 @@ export async function cmdDoctor() {
       const tag = labels.length === 1 && labels[0] === 'default' ? '' : ` [${labels.join(', ')}]`;
       try {
         const code = curlExec(['-s', '-m', '8', '-o', '/dev/null', '-w', '%{http_code}', '--proxy', proxy, 'https://api.anthropic.com/v1/models'], { encoding: 'utf8' }).trim();
-        console.log(`proxy:    ${proxy}${tag} → api.anthropic.com ${code || 'no-code'}`);
-        if (!['200', '401', '403'].includes(code)) issues.push(t(`Proxy ${proxy}${tag} cannot reach api.anthropic.com`, `代理 ${proxy}${tag} 到不了 api.anthropic.com`));
+        const ok = ['200', '401', '403'].includes(code);
+        report.proxies.push({ url: proxy, labels, status: code || null, ok });
+        say(`proxy:    ${proxy}${tag} → api.anthropic.com ${code || 'no-code'}`);
+        if (!ok) issues.push(t(`Proxy ${proxy}${tag} cannot reach api.anthropic.com`, `代理 ${proxy}${tag} 到不了 api.anthropic.com`));
       } catch (error) {
-        console.log(t(`proxy:    ${proxy}${tag} → check failed (${error.message})`, `proxy:    ${proxy}${tag} → 检查失败（${error.message}）`));
+        report.proxies.push({ url: proxy, labels, status: null, ok: false, error: error.message });
+        say(t(`proxy:    ${proxy}${tag} → check failed (${error.message})`, `proxy:    ${proxy}${tag} → 检查失败（${error.message}）`));
         issues.push(t(`Proxy ${proxy}${tag} check failed`, `代理 ${proxy}${tag} 检查失败`));
       }
     }
   } else {
-    console.log(hasWrapper
+    say(hasWrapper
       ? t('proxy:    (not set; the wrapper configures it)', 'proxy:    (未配置，依赖 wrapper 内部设置)')
       : t(`proxy:    (not set; run ${prog} proxy set <url> or set HTTPS_PROXY)`, `proxy:    (未配置；可运行 ${prog} proxy set <url> 或设置 HTTPS_PROXY)`));
   }
   for (const name of names) {
+    const alias = accountAlias(name);
     const status = await inspectAccount(name);
     const hooks = hookStatus(name);
-    const usage = usageDisplay(readUsage(name));
+    const rawUsage = readUsage(name);
+    const usage = usageDisplay(rawUsage);
     const cooldown = Number(state.accounts?.[name]?.cooldown_until || 0);
+    const inUse = leaseAlive(state.accounts?.[name]?.lease);
+    const problem = authError(name);
+    const oauth = credentialsFor(name);
+    const onHold = !!problem && /account_on_hold/i.test(String(problem.error || ''));
+    const accountIssues = [];
+    const addIssue = message => { accountIssues.push(message); issues.push(message); };
     const parts = [];
     parts.push(status ? (status.loggedIn ? `${status.email || t('(no email)', '(无邮箱)')} (${planLabel(status.planTier || status.subscriptionType)})` : t('not signed in', '未登录')) : t('unverified', '无法核实'));
     parts.push(usage ? usage : t('no usage cache', '无用量缓存'));
+    if (problem) parts.push(onHold ? t('on hold', '已暂停') : t('re-login', '需重新登录'));
     if (cooldown > Date.now()) parts.push(t(`cooldown until ${isoTime(cooldown)}`, `冷却至 ${isoTime(cooldown)}`));
-    if (leaseAlive(state.accounts?.[name]?.lease)) parts.push(t('in use', '使用中'));
-    console.log(`[${accountAlias(name)}] ${parts.join(' | ')}`);
+    if (inUse) parts.push(t('in use', '使用中'));
+    say(`[${alias}] ${parts.join(' | ')}`);
     if (!hooks.ok) {
-      console.log(t(`  hooks: missing ${hooks.missing.join(', ')} (run doctor --fix)`, `  hooks: 缺失 ${hooks.missing.join(', ')}（运行 doctor --fix 修复）`));
-      issues.push(t(`${accountAlias(name)} hooks incomplete`, `${accountAlias(name)} hooks 不完整`));
+      say(t(`  hooks: missing ${hooks.missing.join(', ')} (run doctor --fix)`, `  hooks: 缺失 ${hooks.missing.join(', ')}（运行 doctor --fix 修复）`));
+      addIssue(t(`${alias} hooks incomplete`, `${alias} hooks 不完整`));
     } else {
-      console.log('  hooks: ok');
+      say('  hooks: ok');
     }
-    if (status?.loggedIn && !credentialsFor(name)?.accessToken) {
-      console.log(t('  credentials: unreadable; run login <account> to refresh them',
+    let credentials = oauth?.accessToken ? 'ok' : 'missing';
+    if (problem) {
+      const since = problem.at ? ` @ ${isoTime(Number(problem.at))}` : '';
+      say(t(`  auth: ${onHold ? 'account on hold' : 'refresh failed'} — ${problem.error}${since}`,
+        `  auth: ${onHold ? '账号已暂停' : '刷新失败'} — ${problem.error}${since}`));
+      addIssue(onHold
+        ? t(`${alias} is on hold: renew the subscription then run ${prog} login ${name}, or remove it with ${prog} remove ${name}`,
+          `${alias} 已被暂停：续订后运行 ${prog} login ${name}，或用 ${prog} remove ${name} 移除`)
+        : t(`${alias} needs re-login: run ${prog} login ${name}`, `${alias} 需要重新登录：运行 ${prog} login ${name}`));
+    } else if (status?.loggedIn && !oauth?.accessToken) {
+      credentials = 'unreadable';
+      say(t('  credentials: unreadable; run login <account> to refresh them',
         '  credentials: 无法读取；请运行 login <账号> 重新登录'));
-      issues.push(t(`${accountAlias(name)} credential not readable (re-login required)`, `${accountAlias(name)} 凭证不可读（需要重新登录）`));
+      addIssue(t(`${alias} credential not readable (re-login required)`, `${alias} 凭证不可读（需要重新登录）`));
+    } else if (status?.loggedIn && oauth && oauthExpired(oauth) && !oauth.refreshToken) {
+      credentials = 'expired';
+      say(t('  credentials: access token expired and no refresh token; run login <account>',
+        '  credentials: access token 已过期且没有 refresh token；请运行 login <账号>'));
+      addIssue(t(`${alias} credential expired without refresh token: run ${prog} login ${name}`,
+        `${alias} 凭证已过期且无 refresh token：运行 ${prog} login ${name}`));
     }
-    if (!status) issues.push(t(`${accountAlias(name)} unverified (proxy or login problem)`, `${accountAlias(name)} 无法核实（代理或登录问题）`));
-    else if (!status.loggedIn) issues.push(t(`${accountAlias(name)} not signed in`, `${accountAlias(name)} 未登录`));
-    else if (!isPaidAccount(status)) issues.push(t(`${name} is not Pro/Max/Ultra`, `${name} 不是 Pro/Max/Ultra`));
+    if (!status) addIssue(t(`${alias} unverified (proxy or login problem)`, `${alias} 无法核实（代理或登录问题）`));
+    else if (!status.loggedIn) addIssue(t(`${alias} not signed in`, `${alias} 未登录`));
+    else if (!isPaidAccount(status)) addIssue(t(`${name} is not Pro/Max/Ultra`, `${name} 不是 Pro/Max/Ultra`));
+    report.accounts.push({
+      name, alias,
+      loggedIn: status ? !!status.loggedIn : null,
+      email: status?.email || null,
+      plan: status ? (status.planTier || status.subscriptionType || null) : null,
+      paid: status ? isPaidAccount(status) : null,
+      hooks: hooks.ok ? 'ok' : { missing: hooks.missing },
+      credentials,
+      authError: problem ? { error: problem.error, at: problem.at || null, onHold } : null,
+      usage: rawUsage,
+      cooldownUntil: cooldown > Date.now() ? cooldown : null,
+      inUse,
+      issues: accountIssues,
+    });
   }
   const last = readLastSession();
-  if (last) console.log(`last:    ${accountAlias(last.account)} ${last.session_id} @ ${isoTime(last.updated_at)}`);
-  else console.log(t('last:    (none)', 'last:    (无)'));
+  report.last = last || null;
+  if (last) say(`last:    ${accountAlias(last.account)} ${last.session_id} @ ${isoTime(last.updated_at)}`);
+  else say(t('last:    (none)', 'last:    (无)'));
+  report.ok = issues.length === 0;
   if (issues.length) {
-    console.log(t(`\nFound ${issues.length} issue(s):`, `\n发现 ${issues.length} 个问题:`));
-    issues.forEach(issue => console.log(`  - ${issue}`));
+    say(t(`\nFound ${issues.length} issue(s):`, `\n发现 ${issues.length} 个问题:`));
+    issues.forEach(issue => say(`  - ${issue}`));
     process.exitCode = 1;
   } else {
-    console.log(t('\nAll checks passed.', '\n检查通过。'));
+    say(t('\nAll checks passed.', '\n检查通过。'));
   }
+  if (json) console.log(JSON.stringify(report, null, 2));
 }
 
 export function cmdLog() {
