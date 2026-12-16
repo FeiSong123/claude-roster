@@ -41,7 +41,7 @@ Shell completion (optional):
 
 ```bash
 eval "$(claude-roster completion bash)"   # add to ~/.bashrc
-eval "$(claude-roster completion zsh)"    # add to ~/.zshrc, after compinit
+eval "$(claude-roster completion zsh)"    # add to ~/.zshrc (runs compinit if needed)
 ```
 
 Completes subcommands, common flags, and your account names.

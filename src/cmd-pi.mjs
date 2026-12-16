@@ -75,6 +75,9 @@ export async function cmdPi() {
       // The pool token must win over a stale API key/bearer in the environment.
       delete env.ANTHROPIC_API_KEY;
       delete env.ANTHROPIC_OAUTH_TOKEN;
+      // Never send the official OAuth token to an inherited third-party endpoint.
+      delete env.ANTHROPIC_BASE_URL;
+      delete env.ANTHROPIC_CUSTOM_HEADERS;
       let stderr = '';
       let settled = false;
       const done = value => { if (!settled) { settled = true; resolve(value); } };

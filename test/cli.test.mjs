@@ -556,6 +556,10 @@ if (args[0] === 'auth') {
   process.exit(0);
 }
 const account = process.env.CLAUDE_ROSTER_ACCOUNT_NAME || '?';
+if (process.env.FAKE_ENV_DUMP) {
+  const keys = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS'];
+  writeFileSync(process.env.FAKE_ENV_DUMP, JSON.stringify(Object.fromEntries(keys.map(k => [k, process.env[k] ?? null]))));
+}
 appendFileSync(process.env.FAKE_LOG, 'ACCOUNT=' + account + ' PROXY=' + JSON.stringify(process.env.HTTPS_PROXY || '') + ' ARGS=' + JSON.stringify(args) + ' NOTICE=' + JSON.stringify(process.env.CLAUDE_ROSTER_RESUME_MESSAGE || '') + '\\n');
 const eventDir = process.env.CLAUDE_ROSTER_EVENT_DIR;
 const write = (object, name) => {
@@ -987,6 +991,7 @@ function makePiEnv() {
 const account = process.env.CLAUDE_ROSTER_ACCOUNT_NAME || '?';
 appendFileSync(process.env.FAKE_PI_LOG, JSON.stringify({
   account, token: process.env.ANTHROPIC_AUTH_TOKEN, args: process.argv.slice(2),
+  baseUrl: process.env.ANTHROPIC_BASE_URL ?? null, customHeaders: process.env.ANTHROPIC_CUSTOM_HEADERS ?? null,
 }) + '\\n');
 if (process.env.FAKE_PI_MODE === 'limit' && account === 'a') {
   console.error('429 usage limit reached for this account');
@@ -1013,6 +1018,88 @@ test('pi command starts on the best account and injects its OAuth token', () => 
     assert.equal(calls[0].token, 'tok-a');
     assert.deepEqual(calls[0].args.slice(0, 2), ['--provider', 'anthropic']);
     assert.ok(calls[0].args.includes('--model'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('spawned Claude sessions never inherit third-party base URL, headers, or tokens', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, fake } = makeFailoverEnv();
+  try {
+    const dump = join(dir, 'env-dump.json');
+    const result = run(['run', '--account', 'a'], {
+      ...env, FAKE_MODE: 'noop', CLAUDE_ROSTER_CLAUDE_BIN: fake, FAKE_ENV_DUMP: dump,
+      ANTHROPIC_BASE_URL: 'https://relay.example.invalid',
+      ANTHROPIC_CUSTOM_HEADERS: 'X-Relay: leak',
+      ANTHROPIC_API_KEY: 'sk-relay',
+      ANTHROPIC_AUTH_TOKEN: 'relay-token',
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const seen = JSON.parse(readFileSync(dump, 'utf8'));
+    for (const [key, value] of Object.entries(seen)) assert.equal(value, null, `${key} leaked into child env`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pi command strips inherited third-party base URL and custom headers', () => {
+  const { dir, env } = makePiEnv();
+  try {
+    const result = run(['pi'], { ...env, ANTHROPIC_BASE_URL: 'https://relay.example.invalid', ANTHROPIC_CUSTOM_HEADERS: 'X-Relay: leak' });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const calls = readFileSync(env.FAKE_PI_LOG, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(calls[0].token, 'tok-a');
+    assert.equal(calls[0].baseUrl, null);
+    assert.equal(calls[0].customHeaders, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('proxy and doctor redact proxy passwords in output but keep config.json intact', { skip: process.platform === 'win32' }, () => {
+  const { dir, env } = makeFailoverEnv();
+  try {
+    const secretUrl = 'http://alice:s3cr3t@127.0.0.1:7890';
+    const outputs = [];
+    let result = run(['proxy', 'set', secretUrl], env);
+    assert.equal(result.status, 0, result.stderr);
+    outputs.push(result.stdout);
+    assert.match(result.stdout, /alice:\*\*\*@127\.0\.0\.1:7890/);
+    result = run(['proxy', 'set', 'a', 'http://:s3cr3t@127.0.0.1:7891'], env);
+    assert.equal(result.status, 0, result.stderr);
+    outputs.push(result.stdout);
+
+    result = run(['proxy'], env);
+    assert.equal(result.status, 0, result.stderr);
+    outputs.push(result.stdout);
+    assert.match(result.stdout, /\*\*\*/);
+
+    result = run(['proxy', '--json'], env);
+    assert.equal(result.status, 0, result.stderr);
+    outputs.push(result.stdout);
+    const view = JSON.parse(result.stdout);
+    assert.equal(view.default.url, 'http://alice:***@127.0.0.1:7890');
+    assert.equal(view.config.proxy, 'http://alice:***@127.0.0.1:7890');
+    assert.equal(view.config.accountProxies.a, 'http://:***@127.0.0.1:7891');
+    assert.equal(view.accounts.find(x => x.name === 'a').proxy, 'http://:***@127.0.0.1:7891');
+    assert.equal(view.accounts.find(x => x.name === 'b').proxy, 'http://alice:***@127.0.0.1:7890');
+
+    result = run(['doctor', '--json'], env);
+    outputs.push(result.stdout);
+    const report = JSON.parse(result.stdout);
+    assert.ok(report.proxies.length >= 1, result.stdout);
+    for (const p of report.proxies) assert.match(p.url, /:\*\*\*@/);
+
+    result = run(['doctor'], env);
+    outputs.push(result.stdout);
+    assert.match(result.stdout, /proxy:\s+http:\/\/alice:\*\*\*@/);
+
+    for (const out of outputs) assert.ok(!out.includes('s3cr3t'), `password leaked:\n${out}`);
+
+    // Redaction is display-only: config.json keeps the real URLs.
+    const cfg = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'config.json'), 'utf8'));
+    assert.equal(cfg.proxy, secretUrl);
+    assert.equal(cfg.accountProxies.a, 'http://:s3cr3t@127.0.0.1:7891');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1656,6 +1743,24 @@ test('completion prints bash/zsh scripts and rejects unsupported shells', () => 
     assert.equal(res.status, 1);
     assert.equal(res.stdout, '');
     assert.match(res.stderr, /completion bash\|zsh/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('zsh completion loads cleanly in a fresh zsh -f without prior compinit', { skip: process.platform === 'win32' || spawnSync('zsh', ['-fc', 'true']).status !== 0 }, () => {
+  const { dir, env } = makeEnv();
+  try {
+    const script = run(['completion', 'zsh'], env);
+    assert.equal(script.status, 0, script.stderr);
+    const file = join(dir, 'completion.zsh');
+    writeFileSync(file, script.stdout);
+    const res = spawnSync('zsh', ['-f', '-c', `eval "$(cat ${JSON.stringify(file)})" && print -r -- "ok:$_comps[claude-roster]"`], {
+      env: { ...env, ZDOTDIR: env.HOME }, encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(res.status, 0, res.stderr + res.stdout);
+    assert.equal(res.stderr, '');
+    assert.equal(res.stdout.trim(), 'ok:_claude_roster');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

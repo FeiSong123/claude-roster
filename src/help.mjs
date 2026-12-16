@@ -55,8 +55,8 @@ export function showSubcommandHelp(cmd) {
       `Usage: ${prog} session install|remove [--config DIR]\n\nInstall or remove in-session /roster commands for any Claude Code config dir.`,
       `用法: ${prog} session install|remove [--config 目录]\n\n为任意 Claude Code 配置目录安装或移除会话内 /roster 命令。`),
     completion: t(
-      `Usage: ${prog} completion bash|zsh\n\nPrint a shell completion script.\n  bash: eval "$(${prog} completion bash)"   # in ~/.bashrc\n  zsh:  eval "$(${prog} completion zsh)"    # in ~/.zshrc, after compinit`,
-      `用法: ${prog} completion bash|zsh\n\n输出 shell 补全脚本。\n  bash: eval "$(${prog} completion bash)"   # 写入 ~/.bashrc\n  zsh:  eval "$(${prog} completion zsh)"    # 写入 ~/.zshrc（compinit 之后）`),
+      `Usage: ${prog} completion bash|zsh\n\nPrint a shell completion script.\n  bash: eval "$(${prog} completion bash)"   # in ~/.bashrc\n  zsh:  eval "$(${prog} completion zsh)"    # in ~/.zshrc (runs compinit if needed)`,
+      `用法: ${prog} completion bash|zsh\n\n输出 shell 补全脚本。\n  bash: eval "$(${prog} completion bash)"   # 写入 ~/.bashrc\n  zsh:  eval "$(${prog} completion zsh)"    # 写入 ~/.zshrc（必要时自动执行 compinit）`),
   };
   console.log(subHelp[cmd] || `Usage: ${prog} ${cmd} [options]`);
   process.exit(0);
@@ -271,7 +271,7 @@ complete -F _claude_roster_completions ${prog}
 function zshCompletion() {
   return `#compdef ${prog}
 # zsh completion for ${prog}
-# Install: eval "$(${prog} completion zsh)"   (after compinit, e.g. in ~/.zshrc)
+# Install: eval "$(${prog} completion zsh)"   (e.g. in ~/.zshrc; runs compinit if needed)
 #      or: ${prog} completion zsh > "\${fpath[1]}/_${prog}"
 
 _claude_roster_accounts() {
@@ -364,7 +364,12 @@ _claude_roster() {
   esac
 }
 
-if [ "\${funcstack[1]:-}" = "_claude_roster" ]; then _claude_roster "$@"; else compdef _claude_roster ${prog}; fi
+if [ "\${funcstack[1]:-}" = "_claude_roster" ]; then
+  _claude_roster "$@"
+else
+  (( $+functions[compdef] )) || { autoload -Uz compinit && compinit -C; }
+  compdef _claude_roster ${prog}
+fi
 `;
 }
 

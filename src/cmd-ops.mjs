@@ -6,7 +6,7 @@ import {
   root, t, wrapper,
 } from './env.mjs';
 import { accountAlias, configuredAccounts, leaseAlive, readState, resolveAccount } from './state.mjs';
-import { proxyForAccount, readConfig, validProxyUrl, writeConfig } from './config.mjs';
+import { proxyForAccount, readConfig, redactProxyUrl, validProxyUrl, writeConfig } from './config.mjs';
 import { authError, credentialsFor, curlExec, oauthExpired } from './oauth.mjs';
 import { hookStatus, inspectAccount, installHook, isPaidAccount, prepareAccount } from './hooks.mjs';
 import { readUsage, usageDisplay } from './usage.mjs';
@@ -34,21 +34,21 @@ Supported schemes: http://, https://, socks5://, socks5h://`, `用法：
     const rest = args.slice(1).filter(a => !a.startsWith('-'));
     if (rest.length === 1) {
       const url = rest[0].trim();
-      if (!validProxyUrl(url)) fail(t(`Invalid proxy URL: ${url}`, `无效的代理地址: ${url}`));
+      if (!validProxyUrl(url)) fail(t(`Invalid proxy URL: ${redactProxyUrl(url)}`, `无效的代理地址: ${redactProxyUrl(url)}`));
       const cfg = readConfig();
       cfg.proxy = url;
       writeConfig(cfg);
-      console.log(t(`Default proxy set to ${url}`, `默认代理已设为 ${url}`));
+      console.log(t(`Default proxy set to ${redactProxyUrl(url)}`, `默认代理已设为 ${redactProxyUrl(url)}`));
     } else if (rest.length === 2) {
       const [requested, rawUrl] = rest;
       const url = rawUrl.trim();
       const resolved = resolveAccount(requested, configuredAccounts());
       if (!resolved) fail(t(`Unknown account: ${requested}`, `未知账号: ${requested}`));
-      if (!validProxyUrl(url)) fail(t(`Invalid proxy URL: ${url}`, `无效的代理地址: ${url}`));
+      if (!validProxyUrl(url)) fail(t(`Invalid proxy URL: ${redactProxyUrl(url)}`, `无效的代理地址: ${redactProxyUrl(url)}`));
       const cfg = readConfig();
       cfg.accountProxies[resolved] = url;
       writeConfig(cfg);
-      console.log(t(`Proxy for ${accountAlias(resolved)} set to ${url}`, `${accountAlias(resolved)} 的独立代理已设为 ${url}`));
+      console.log(t(`Proxy for ${accountAlias(resolved)} set to ${redactProxyUrl(url)}`, `${accountAlias(resolved)} 的独立代理已设为 ${redactProxyUrl(url)}`));
     } else {
       fail(t(`Usage: ${prog} proxy set [account] <url>`, `用法: ${prog} proxy set [账号] <url>`));
     }
@@ -72,13 +72,20 @@ Supported schemes: http://, https://, socks5://, socks5h://`, `用法：
     const def = proxyForAccount(null);
     const rows = names.map(name => {
       const eff = proxyForAccount(name);
-      return { name, alias: accountAlias(name), proxy: eff.url, source: eff.source, dedicated: !!cfg.accountProxies[name] };
+      return { name, alias: accountAlias(name), proxy: redactProxyUrl(eff.url), source: eff.source, dedicated: !!cfg.accountProxies[name] };
     });
+    // Display-only copies: never write these back to config.json.
+    const shownDef = { ...def, url: redactProxyUrl(def.url) };
     if (json) {
-      console.log(JSON.stringify({ default: def, config: cfg, accounts: rows }, null, 2));
+      const shownCfg = {
+        ...cfg,
+        proxy: redactProxyUrl(cfg.proxy),
+        accountProxies: Object.fromEntries(Object.entries(cfg.accountProxies || {}).map(([k, v]) => [k, redactProxyUrl(v)])),
+      };
+      console.log(JSON.stringify({ default: shownDef, config: shownCfg, accounts: rows }, null, 2));
     } else {
-      console.log(t(`default: ${def.url ? `${def.url} (${def.source})` : '(none)'}`,
-        `默认代理: ${def.url ? `${def.url}（${def.source}）` : '（未配置）'}`));
+      console.log(t(`default: ${shownDef.url ? `${shownDef.url} (${def.source})` : '(none)'}`,
+        `默认代理: ${shownDef.url ? `${shownDef.url}（${def.source}）` : '（未配置）'}`));
       for (const row of rows) {
         const tag = row.dedicated ? t(' [dedicated]', ' [独立代理]') : '';
         console.log(`  ${row.alias} → ${row.proxy || t('(direct)', '（直连）')}${tag}`);
@@ -133,16 +140,19 @@ export async function cmdDoctor() {
   if (proxyTargets.size) {
     for (const [proxy, labels] of proxyTargets) {
       const tag = labels.length === 1 && labels[0] === 'default' ? '' : ` [${labels.join(', ')}]`;
+      const shown = redactProxyUrl(proxy);
       try {
         const code = curlExec(['-s', '-m', '8', '-o', '/dev/null', '-w', '%{http_code}', '--proxy', proxy, 'https://api.anthropic.com/v1/models'], { encoding: 'utf8' }).trim();
         const ok = ['200', '401', '403'].includes(code);
-        report.proxies.push({ url: proxy, labels, status: code || null, ok });
-        say(`proxy:    ${proxy}${tag} → api.anthropic.com ${code || 'no-code'}`);
-        if (!ok) issues.push(t(`Proxy ${proxy}${tag} cannot reach api.anthropic.com`, `代理 ${proxy}${tag} 到不了 api.anthropic.com`));
+        report.proxies.push({ url: shown, labels, status: code || null, ok });
+        say(`proxy:    ${shown}${tag} → api.anthropic.com ${code || 'no-code'}`);
+        if (!ok) issues.push(t(`Proxy ${shown}${tag} cannot reach api.anthropic.com`, `代理 ${shown}${tag} 到不了 api.anthropic.com`));
       } catch (error) {
-        report.proxies.push({ url: proxy, labels, status: null, ok: false, error: error.message });
-        say(t(`proxy:    ${proxy}${tag} → check failed (${error.message})`, `proxy:    ${proxy}${tag} → 检查失败（${error.message}）`));
-        issues.push(t(`Proxy ${proxy}${tag} check failed`, `代理 ${proxy}${tag} 检查失败`));
+        // curl failures echo the argv (including --proxy <url>); mask it there too.
+        const message = String(error.message || '').split(proxy).join(shown);
+        report.proxies.push({ url: shown, labels, status: null, ok: false, error: message });
+        say(t(`proxy:    ${shown}${tag} → check failed (${message})`, `proxy:    ${shown}${tag} → 检查失败（${message}）`));
+        issues.push(t(`Proxy ${shown}${tag} check failed`, `代理 ${shown}${tag} 检查失败`));
       }
     }
   } else {

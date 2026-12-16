@@ -127,6 +127,22 @@ function validProxyUrl(value) {
     return ['http:', 'https:', 'socks4:', 'socks5:', 'socks5h:'].includes(parsed.protocol) && !!parsed.hostname;
   } catch { return false; }
 }
+// Mask the password in a proxy URL's userinfo for display/logging only.
+// Never use the result to configure a proxy: stored config and runtime env
+// keep the real URL. URLs without credentials are returned verbatim.
+function redactProxyUrl(value) {
+  if (value === null || value === undefined) return value;
+  const text = String(value);
+  const match = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/is.exec(text);
+  if (!match) return text;
+  const [, scheme, authority, tail] = match;
+  const at = authority.lastIndexOf('@');
+  if (at === -1) return text;
+  const userinfo = authority.slice(0, at);
+  const colon = userinfo.indexOf(':');
+  if (colon === -1) return text;
+  return `${scheme}${userinfo.slice(0, colon)}:***@${authority.slice(at + 1)}${tail}`;
+}
 function proxyForAccount(name = null, { forUsage = false } = {}) {
   const cfg = readConfig();
   if (name && cfg.accountProxies[name]) return { url: cfg.accountProxies[name], source: 'account' };
@@ -215,7 +231,12 @@ function spawnAccount(name, args, options = {}) {
   // The pool account's Keychain OAuth credential must be the only auth source.
   // A token inherited from a relay/API-key shell makes Claude show "both
   // claude.ai and a managed key set" and can route around the subscription.
-  for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']) {
+  // An inherited third-party base URL / custom headers would send the official
+  // OAuth token to a relay, so strip those too.
+  for (const key of [
+    'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN',
+    'ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS',
+  ]) {
     delete base[key];
   }
   if (ptyLog && stdio === 'inherit') {
@@ -255,6 +276,6 @@ export function usageProxy(name = null) {
 
 export {
   scriptCommand, hookScript, wrapperProxy,
-  readConfig, writeConfig, validProxyUrl, proxyForAccount,
+  readConfig, writeConfig, validProxyUrl, redactProxyUrl, proxyForAccount,
   hasScriptBin, stripAnsi, detectPtyLimitDialog, spawnAccount,
 };

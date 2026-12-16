@@ -57,9 +57,10 @@ All state lives under `~/.claude-roster/` (override with `CLAUDE_ROSTER_ROOT`):
   `@file` reference, then deleted — tokens are never placed in `curl` argv.
 - **Proxy credentials.** Proxy URLs (which may contain `user:password@`) are stored in plaintext
   in `config.json` (`0600`), exported to Claude Code as `HTTPS_PROXY` / `ALL_PROXY` etc., and
-  passed to `curl` via `--proxy` in argv. `claude-roster proxy` and `doctor` print the URL as
-  configured. Prefer a local unauthenticated proxy endpoint on shared machines, and **redact
-  proxy credentials** before sharing any output.
+  passed to `curl` via `--proxy` in argv. `claude-roster proxy` and `doctor` (including
+  `--json`) automatically redact the proxy password in their output (`user:***@host`), but
+  `config.json` and the `curl --proxy` argv still hold the configured URL. Prefer a local
+  unauthenticated proxy endpoint on shared machines.
 
 Removing `~/.claude-roster` (and, on macOS, the matching Keychain items) removes all state.
 

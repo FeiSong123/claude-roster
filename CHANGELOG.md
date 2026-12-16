@@ -16,6 +16,7 @@ All notable changes to `claude-roster` are documented here.
 
 ### Fixed
 - **Account selection skips auth-broken accounts**: accounts with a recorded auth error (`account_on_hold`, refresh token missing/revoked) are skipped without spending the startup refresh budget; a requested `--account` that is skipped prints why and which account is used instead, and when no recoverable account remains the supervisor fails fast with `login <account>` guidance instead of waiting forever.
+- **Security**: launched Claude Code and `pi` sessions now also strip inherited `ANTHROPIC_BASE_URL` / `ANTHROPIC_CUSTOM_HEADERS`, so official OAuth tokens are never sent to a third-party relay; `proxy` and `doctor` (including `--json`) redact proxy passwords (`user:***@host`) in output without touching `config.json`.
 - **`doctor` reports auth problems**: flags on-hold / re-login accounts and expired credentials without a refresh token as actionable issues.
 - **Statusline**: cached 5h/7d windows whose reset time has passed render as reset (0%) instead of a stale `98% ↻now`; the roster root now falls back to the `CLAUDE_CONFIG_DIR` parent, then `~/.claude-roster` / legacy `~/.claude-pool`; failed cache writes no longer leave `.tmp-*` files; default threshold aligned to 100.
 - **`dashboard`**: status is now `on_hold` / `relogin` for auth-broken accounts, matching `accounts`.
