@@ -1429,18 +1429,18 @@ test('trailing Stop during kill window does not overwrite hard usage limit auto-
 test('proxy command manages default and per-account proxies and propagates them to spawned sessions', { skip: process.platform === 'win32' }, () => {
   const { dir, env, fake } = makeFailoverEnv();
   try {
-    let result = run(['proxy', 'set', 'http://127.0.0.1:19090'], env);
+    let result = run(['proxy', 'set', 'http://127.0.0.1:7890'], env);
     assert.equal(result.status, 0, result.stderr);
-    result = run(['proxy', 'set', 'a', 'http://127.0.0.1:19091'], env);
+    result = run(['proxy', 'set', 'a', 'http://127.0.0.1:7891'], env);
     assert.equal(result.status, 0, result.stderr);
 
     result = run(['proxy', '--json'], env);
     assert.equal(result.status, 0, result.stderr);
     const view = JSON.parse(result.stdout);
-    assert.equal(view.default.url, 'http://127.0.0.1:19090');
-    assert.equal(view.accounts.find(x => x.name === 'a').proxy, 'http://127.0.0.1:19091');
+    assert.equal(view.default.url, 'http://127.0.0.1:7890');
+    assert.equal(view.accounts.find(x => x.name === 'a').proxy, 'http://127.0.0.1:7891');
     assert.equal(view.accounts.find(x => x.name === 'a').dedicated, true);
-    assert.equal(view.accounts.find(x => x.name === 'b').proxy, 'http://127.0.0.1:19090');
+    assert.equal(view.accounts.find(x => x.name === 'b').proxy, 'http://127.0.0.1:7890');
     assert.equal(view.accounts.find(x => x.name === 'b').dedicated, false);
 
     // Invalid proxy URL is rejected.
@@ -1451,7 +1451,7 @@ test('proxy command manages default and per-account proxies and propagates them 
     result = run(['run', '--account', 'a'], { ...env, FAKE_MODE: 'noop', CLAUDE_ROSTER_CLAUDE_BIN: fake });
     assert.equal(result.status, 0, result.stderr + result.stdout);
     const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
-    assert.match(lines[0], /ACCOUNT=a PROXY="http:\/\/127\.0\.0\.1:19091"/);
+    assert.match(lines[0], /ACCOUNT=a PROXY="http:\/\/127\.0\.0\.1:7891"/);
 
     // Clearing dedicated proxy falls back to default, clearing default removes it.
     assert.equal(run(['proxy', 'clear', 'a'], env).status, 0);
@@ -1511,7 +1511,7 @@ test('remove command cleans up account profile, state, usage, and proxy binding'
   try {
     assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'a@example.com' }).status, 0);
     assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'b@example.com' }).status, 0);
-    assert.equal(run(['proxy', 'set', 'a', 'http://127.0.0.1:19091'], env).status, 0);
+    assert.equal(run(['proxy', 'set', 'a', 'http://127.0.0.1:7891'], env).status, 0);
 
     const result = run(['remove', 'a@example.com'], env);
     assert.equal(result.status, 0, result.stderr);
@@ -1530,85 +1530,85 @@ test('rename command migrates profile dir, Keychain, state, usage, proxy, sessio
   const { dir, env } = makeEnv();
   try {
     const credMode = process.platform === 'darwin' ? 'keychain' : 'file';
-    assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'cornell@example.com', FAKE_CRED: credMode }).status, 0);
-    assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'judge@example.com', FAKE_CRED: credMode }).status, 0);
-    assert.equal(run(['proxy', 'set', 'cornell', 'http://127.0.0.1:19091'], env).status, 0);
+    assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'alice@example.com', FAKE_CRED: credMode }).status, 0);
+    assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'bob@example.com', FAKE_CRED: credMode }).status, 0);
+    assert.equal(run(['proxy', 'set', 'alice', 'http://127.0.0.1:7891'], env).status, 0);
 
     const root = env.CLAUDE_ROSTER_ROOT;
-    const oldTranscript = join(root, 'accounts', 'cornell', 'projects', '-tmp-p', 'sess-1.jsonl');
-    const expectedNewTranscript = join(root, 'accounts', 'cornell-pro', 'projects', '-tmp-p', 'sess-1.jsonl');
+    const oldTranscript = join(root, 'accounts', 'alice', 'projects', '-tmp-p', 'sess-1.jsonl');
+    const expectedNewTranscript = join(root, 'accounts', 'alice-pro', 'projects', '-tmp-p', 'sess-1.jsonl');
     mkdirSync(join(root, 'usage'), { recursive: true });
     mkdirSync(join(root, 'last-session'), { recursive: true });
     writeFileSync(join(root, 'state.json'), JSON.stringify({
       version: 1,
-      accounts: { cornell: { cooldown_until: Date.now() + 60_000, cooldown_reason: 'rate_limit' } },
+      accounts: { alice: { cooldown_until: Date.now() + 60_000, cooldown_reason: 'rate_limit' } },
     }));
-    writeFileSync(join(root, 'usage', 'cornell.json'), JSON.stringify({
+    writeFileSync(join(root, 'usage', 'alice.json'), JSON.stringify({
       five_hour: 42, seven_day: 15, transcript_path: oldTranscript, updated_at: Date.now(),
     }));
-    writeFileSync(join(root, 'usage', 'cornell.auth-error.json'), JSON.stringify({
+    writeFileSync(join(root, 'usage', 'alice.auth-error.json'), JSON.stringify({
       error: 'account_on_hold', at: Date.now(),
     }));
-    writeFileSync(join(root, 'session-origins.json'), JSON.stringify({ 'sess-1': 'cornell', 'sess-2': 'judge' }));
-    const lastRec = { account: 'cornell', session_id: 'sess-1', transcript_path: oldTranscript, cwd: '/tmp/p', updated_at: Date.now() };
+    writeFileSync(join(root, 'session-origins.json'), JSON.stringify({ 'sess-1': 'alice', 'sess-2': 'bob' }));
+    const lastRec = { account: 'alice', session_id: 'sess-1', transcript_path: oldTranscript, cwd: '/tmp/p', updated_at: Date.now() };
     writeFileSync(join(root, 'last-session.json'), JSON.stringify(lastRec));
-    writeFileSync(join(root, 'last-session', 'cornell.json'), JSON.stringify(lastRec));
+    writeFileSync(join(root, 'last-session', 'alice.json'), JSON.stringify(lastRec));
 
     // Reject invalid / duplicate / unknown targets before mutating anything.
-    assert.equal(run(['rename', 'cornell', '../bad'], env).status, 1);
-    assert.equal(run(['rename', 'cornell', 'judge'], env).status, 1);
+    assert.equal(run(['rename', 'alice', '../bad'], env).status, 1);
+    assert.equal(run(['rename', 'alice', 'bob'], env).status, 1);
     assert.equal(run(['rename', 'nonexistent', 'x'], env).status, 1);
-    assert.equal(run(['rename', 'cornell', 'cornell'], env).status, 1);
+    assert.equal(run(['rename', 'alice', 'alice'], env).status, 1);
 
     // Rename by email resolves and migrates everything cleanly.
-    const result = run(['rename', 'cornell@example.com', 'cornell-pro'], env);
+    const result = run(['rename', 'alice@example.com', 'alice-pro'], env);
     assert.equal(result.status, 0, result.stderr + result.stdout);
-    assert.match(result.stdout, /cornell → cornell-pro/);
+    assert.match(result.stdout, /alice → alice-pro/);
 
-    assert.deepEqual(JSON.parse(readFileSync(join(root, 'accounts.json'), 'utf8')), ['cornell-pro', 'judge']);
-    assert.ok(existsSync(join(root, 'accounts', 'cornell-pro')));
-    assert.ok(!existsSync(join(root, 'accounts', 'cornell')));
+    assert.deepEqual(JSON.parse(readFileSync(join(root, 'accounts.json'), 'utf8')), ['alice-pro', 'bob']);
+    assert.ok(existsSync(join(root, 'accounts', 'alice-pro')));
+    assert.ok(!existsSync(join(root, 'accounts', 'alice')));
 
     const info = JSON.parse(readFileSync(join(root, 'accounts-info.json'), 'utf8'));
-    assert.equal(info.cornell, undefined);
-    assert.equal(info['cornell-pro'].email, 'cornell@example.com');
+    assert.equal(info.alice, undefined);
+    assert.equal(info['alice-pro'].email, 'alice@example.com');
 
     const state = JSON.parse(readFileSync(join(root, 'state.json'), 'utf8'));
-    assert.equal(state.accounts.cornell, undefined);
-    assert.equal(state.accounts['cornell-pro'].cooldown_reason, 'rate_limit');
+    assert.equal(state.accounts.alice, undefined);
+    assert.equal(state.accounts['alice-pro'].cooldown_reason, 'rate_limit');
 
     const cfg = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'));
-    assert.equal(cfg.accountProxies.cornell, undefined);
-    assert.equal(cfg.accountProxies['cornell-pro'], 'http://127.0.0.1:19091');
+    assert.equal(cfg.accountProxies.alice, undefined);
+    assert.equal(cfg.accountProxies['alice-pro'], 'http://127.0.0.1:7891');
 
-    assert.ok(!existsSync(join(root, 'usage', 'cornell.json')));
-    const migratedUsage = JSON.parse(readFileSync(join(root, 'usage', 'cornell-pro.json'), 'utf8'));
+    assert.ok(!existsSync(join(root, 'usage', 'alice.json')));
+    const migratedUsage = JSON.parse(readFileSync(join(root, 'usage', 'alice-pro.json'), 'utf8'));
     assert.equal(migratedUsage.five_hour, 42);
     assert.equal(migratedUsage.transcript_path, expectedNewTranscript);
-    assert.ok(!existsSync(join(root, 'usage', 'cornell.auth-error.json')));
-    assert.equal(JSON.parse(readFileSync(join(root, 'usage', 'cornell-pro.auth-error.json'), 'utf8')).error, 'account_on_hold');
+    assert.ok(!existsSync(join(root, 'usage', 'alice.auth-error.json')));
+    assert.equal(JSON.parse(readFileSync(join(root, 'usage', 'alice-pro.auth-error.json'), 'utf8')).error, 'account_on_hold');
 
     const origins = JSON.parse(readFileSync(join(root, 'session-origins.json'), 'utf8'));
-    assert.equal(origins['sess-1'], 'cornell-pro');
-    assert.equal(origins['sess-2'], 'judge');
+    assert.equal(origins['sess-1'], 'alice-pro');
+    assert.equal(origins['sess-2'], 'bob');
 
     const globalLast = JSON.parse(readFileSync(join(root, 'last-session.json'), 'utf8'));
-    assert.equal(globalLast.account, 'cornell-pro');
+    assert.equal(globalLast.account, 'alice-pro');
     assert.equal(globalLast.transcript_path, expectedNewTranscript);
-    assert.ok(!existsSync(join(root, 'last-session', 'cornell.json')));
-    const perAccountLast = JSON.parse(readFileSync(join(root, 'last-session', 'cornell-pro.json'), 'utf8'));
-    assert.equal(perAccountLast.account, 'cornell-pro');
+    assert.ok(!existsSync(join(root, 'last-session', 'alice.json')));
+    const perAccountLast = JSON.parse(readFileSync(join(root, 'last-session', 'alice-pro.json'), 'utf8'));
+    assert.equal(perAccountLast.account, 'alice-pro');
     assert.equal(perAccountLast.transcript_path, expectedNewTranscript);
 
     if (process.platform === 'darwin') {
-      const oldHash = createHash('sha256').update(join(root, 'accounts', 'cornell')).digest('hex').slice(0, 8);
-      const newHash = createHash('sha256').update(join(root, 'accounts', 'cornell-pro')).digest('hex').slice(0, 8);
+      const oldHash = createHash('sha256').update(join(root, 'accounts', 'alice')).digest('hex').slice(0, 8);
+      const newHash = createHash('sha256').update(join(root, 'accounts', 'alice-pro')).digest('hex').slice(0, 8);
       const services = readdirSync(env.FAKE_KEYCHAIN_DIR)
         .filter(file => file.endsWith('.json'))
         .map(file => Buffer.from(file.replace(/\.json$/, ''), 'hex').toString());
       assert.ok(!services.some(s => s.endsWith(oldHash)), `old keychain item should be removed: ${services.join(', ')}`);
       assert.ok(services.some(s => s === `Claude Code-${newHash}`), `new keychain item missing: ${services.join(', ')}`);
-      assert.ok(!existsSync(join(root, 'accounts', 'cornell-pro', '.credentials.json')),
+      assert.ok(!existsSync(join(root, 'accounts', 'alice-pro', '.credentials.json')),
         'macOS rename must not leak Keychain store into plaintext .credentials.json');
     }
   } finally {
