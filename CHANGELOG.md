@@ -2,6 +2,15 @@
 
 All notable changes to `claude-roster` are documented here.
 
+## 0.4.1 — 2026-12-17
+
+### Added
+- **Suspended / disabled account detection (`suspended`)**: classifies `account_disabled`, `account_suspended`, `account_banned`, `organization_disabled`, and `organization_suspended` at highest priority (`suspended > billing > on_hold > relogin`) across OAuth refresh, `StopFailure`, `Stop`, and headless `-p` transcript errors.
+- **Persistent status & clear guidance**: `suspended` records survive `200` `/api/oauth/usage` or token refreshes, are skipped automatically during account selection (with fail-fast when no recoverable account remains), and appear in red across `accounts`, `status`, `dashboard`, `usage --json`, `doctor --json` (new `suspended` boolean in `authError`), and `/roster switch` advising users to verify at `https://claude.ai` rather than repeatedly retrying `login`.
+
+### Changed
+- **Test hygiene**: replaced leftover fixture placeholders in `test/cli.test.mjs` with generic names/ports; suite expanded to 47 automated CLI tests.
+
 ## 0.4.0 — 2026-12-16
 
 ### Added

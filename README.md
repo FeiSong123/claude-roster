@@ -96,7 +96,7 @@ claude-roster remove <name>                              # remove an account and
 claude-roster proxy [set|clear ...] [--json]             # default or per-account exit proxy (passwords redacted)
 
 # Quota, health & diagnostics
-claude-roster accounts [--cached] [--brief] [--json]     # quota, reset, cooldown, billing/on-hold/re-login status
+claude-roster accounts [--cached] [--brief] [--json]     # quota, reset, cooldown, suspended/billing/on-hold/re-login status
 claude-roster limits [--cached] [--json]                 # quota table alias
 claude-roster status [--brief] [--cached]                # compact one-line status
 claude-roster usage [--in-use] [--account NAME] [--json] # refresh OAuth usage (--json exits 0 with per-account status/error)
@@ -148,10 +148,10 @@ Advanced commands are kept out of the default surface: `/roster help --all` list
   lightweight `script`-based observer watches for silent modal limit dialogs (e.g. *"You've hit
   your 5-hour limit"*) and double-confirms via the API or idle-pause check before switching
   (`CLAUDE_ROSTER_PTY=0` to disable), backed up by an async 2-minute usage watchdog.
-- **Persistent account health**: `403` billing past-due (`billing`), `account_on_hold` (`on_hold`),
-  and revoked tokens (`relogin`) are persisted and skipped automatically during selection — and
-  `billing` errors are not erased by a `200` `/api/oauth/usage` response until you re-login or
-  complete a clean turn.
+- **Persistent account health**: `account_disabled`/`account_suspended` (`suspended`), `403`
+  billing past-due (`billing`), `account_on_hold` (`on_hold`), and revoked tokens (`relogin`) are
+  persisted and skipped automatically during selection — and `suspended`/`billing` errors are not
+  erased by a `200` `/api/oauth/usage` response until you re-login or complete a clean turn.
 - **Clean continuation**: a resumed turn sends one short `Continue` prompt while keeping the
   recovery instruction in the system prompt, and displays a one-time switch notice via
   `SessionStart` (`CLAUDE_ROSTER_AUTO_CONTINUE=0` disables auto-continue).
@@ -166,9 +166,9 @@ Advanced commands are kept out of the default surface: `/roster help --all` list
 - **One unified `/resume` list** — sessions across all accounts (and `~/.claude-official`) are
   hard-linked into the launching account's project directory before `claude` starts, while `memory/`
   stays isolated per account.
-- **Health & billing aware** — classifies `billing` (403 past-due), `on_hold`, `relogin`, and
-  `cooldown` consistently across `accounts`, `usage --json`, `dashboard`, `doctor --json`, and
-  account selection.
+- **Health & billing aware** — classifies `suspended` (disabled/banned), `billing` (403 past-due),
+  `on_hold`, `relogin`, and `cooldown` consistently across `accounts`, `usage --json`, `dashboard`,
+  `doctor --json`, and account selection.
 - **Strict token & proxy hygiene** — strips inherited `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN`, and `ANTHROPIC_CUSTOM_HEADERS` so official OAuth tokens never leak to a
   third-party relay; redacts proxy passwords in CLI and JSON output; passes OAuth tokens to `curl`
@@ -176,7 +176,7 @@ Advanced commands are kept out of the default surface: `/roster help --all` list
 - **Durable hooks** — mirrors the entrypoint, hooks, statusline, and `src/*.mjs` into
   `~/.claude-roster/runtime/`, so `npx` cache cleanups or Node upgrades never break failover.
 - **Zero runtime dependencies** — pure Node.js >= 18 ESM with 14 acyclic modules, static graph
-  checks, and 44 automated CLI tests.
+  checks, and 47 automated CLI tests.
 
 ## How it compares
 
@@ -187,7 +187,7 @@ Advanced commands are kept out of the default surface: `/roster help --all` list
 | Trust / onboarding | auto-copy + `prepare` | transcript only | shared config | shared config (implicit) | shared config |
 | Account isolation | full `CLAUDE_CONFIG_DIR` | `~/.claude-<account>` | per-account creds; shared history | shared `~/.claude`; Keychain snapshots | token isolated; shared config |
 | Multi-session quota | lowest usage + sharing | priority only | strategies / parallel | — | per-account |
-| Health / billing detection | `billing` / `on_hold` / `relogin` + `doctor --json` | — | — | — | — |
+| Health / billing detection | `suspended` / `billing` / `on_hold` / `relogin` + `doctor --json` | — | — | — | — |
 | Per-account proxy | first-class `proxy set <account> <url>` | — | — | — | — |
 | Adopt existing sessions | `sessions` / `panes` / `adopt` | — | — | — | — |
 | Usage source | official API + statusline cache | spawns `claude` usage | API / polling / headers | API | statusline cache |
@@ -325,7 +325,7 @@ MIT © claude-roster contributors
 
 - **安装**：`npm i -g claude-roster` 或 `npx -y claude-roster@latest`（Node >= 18，零第三方依赖）；可选开启补全：`eval "$(claude-roster completion zsh)"` / `bash`。
 - **登录与管理**：运行 `claude-roster login` 走官方 OAuth（打印 URL 不自动弹浏览器），自动按邮箱前缀命名；支持 `rename` / `remove` 与每账号独立代理 `proxy set <账号> <url>`（输出自动脱敏密码）。
-- **自动切换与健康识别**：运行 `claude-roster` 自动选剩余额度最高的账号，额度用尽或遇到 403 订阅欠费（`billing`）/ 停用（`on_hold`）/ 登录失效（`relogin`）时自动跳过并按原 transcript 续接；`accounts --json` / `usage --json` / `doctor --json` 统一输出结构化状态。
+- **自动切换与健康识别**：运行 `claude-roster` 自动选剩余额度最高的账号，额度用尽或遇到疑似封禁（`suspended`）/ 403 订阅欠费（`billing`）/ 停用（`on_hold`）/ 登录失效（`relogin`）时自动跳过并按原 transcript 续接；`accounts --json` / `usage --json` / `doctor --json` 统一输出结构化状态。
 - **会话内命令（0 token）**：`/roster`、`/roster accounts`、`/roster proxy`、`/roster switch <账号>`，完整列表见 `/roster help --all`。
 - **安全边界**：纯 L2 官方二进制监督，子进程自动剥离第三方 `ANTHROPIC_BASE_URL` / API Key，绝不经由中转站；详见 [SECURITY.md](SECURITY.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 - **声明**：本工具仅用于在**你自己拥有的多个官方订阅**之间轮换管理，不解除额度限制、不修改 Claude Code。
