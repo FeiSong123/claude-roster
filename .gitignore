@@ -1,3 +1,7 @@
-node_modules/
-*.tgz
 .DS_Store
+node_modules/
+*.log
+*.tmp
+.claude/
+.claude-roster/
+.claude-pool/

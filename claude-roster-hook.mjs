@@ -25,12 +25,16 @@ process.stdin.on('data', chunk => {
   if (input.length < 1_000_000) input += chunk;
 });
 process.stdin.on('end', () => {
-  const file = join(dir, `event-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+  const file = join(dir, `event-${String(Date.now()).padStart(15, '0')}-${process.pid}-${Math.random().toString(16).slice(2)}.json`);
   let payload = input;
+  let event = null;
   try {
-    const event = JSON.parse(input);
+    event = JSON.parse(input);
     if (event && typeof event === 'object' && !Array.isArray(event)) {
-      event._claude_roster_account = process.env.CLAUDE_ROSTER_ACCOUNT_NAME || '';
+      const configDir = process.env.CLAUDE_CONFIG_DIR || '';
+      // Prefer the directory the session really uses over an inherited label.
+      event._claude_roster_account = (/[\\/]accounts[\\/]([^\\/]+)$/.exec(configDir)?.[1]) ||
+        process.env.CLAUDE_ROSTER_ACCOUNT_NAME || '';
       payload = JSON.stringify(event);
     }
   } catch { /* keep the raw payload */ }
@@ -38,6 +42,16 @@ process.stdin.on('end', () => {
     writeFileSync(file, payload, { mode: 0o600 });
   } catch {
     // A failed event must never break Claude Code.
+  }
+  // Show the switch notice as a system message above the input, not as a user
+  // message. `systemMessage` is display-only and is not sent to the model.
+  const notice = process.env.CLAUDE_ROSTER_RESUME_MESSAGE || '';
+  if (notice && event && event.hook_event_name === 'SessionStart') {
+    const at = Number(process.env.CLAUDE_ROSTER_RESUME_AT || 0);
+    const source = String(event.source || '').toLowerCase();
+    if ((!at || Date.now() - at < 5 * 60 * 1000) && source !== 'clear' && source !== 'compact') {
+      process.stdout.write(JSON.stringify({ systemMessage: notice }) + '\n');
+    }
   }
   process.exit(0);
 });

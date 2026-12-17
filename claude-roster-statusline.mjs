@@ -18,8 +18,11 @@ let week = limits.seven_day?.used_percentage;
 let fiveReset = limits.five_hour?.resets_at;
 let weekReset = limits.seven_day?.resets_at;
 
-const account = process.env.CLAUDE_ROSTER_ACCOUNT_NAME;
-const root = process.env.CLAUDE_ROSTER_ROOT || join(homedir(), '.claude-roster');
+// Derive the account from the config directory the session actually runs with;
+// an inherited CLAUDE_ROSTER_ACCOUNT_NAME can belong to an outer session.
+const configDir = process.env.CLAUDE_CONFIG_DIR || '';
+const account = (/[\\/]accounts[\\/]([^\\/]+)$/.exec(configDir)?.[1]) || process.env.CLAUDE_ROSTER_ACCOUNT_NAME;
+const root = process.env.CLAUDE_ROSTER_ROOT || process.env.CLAUDE_POOL_ROOT || join(homedir(), '.claude-roster');
 const eventDir = process.env.CLAUDE_ROSTER_EVENT_DIR;
 
 let lang = String(process.env.CLAUDE_ROSTER_LANG || '').toLowerCase();
@@ -95,19 +98,35 @@ if (!isNum(week) && isNum(cached.seven_day)) {
 
 // Only refresh with values Claude Code actually reported. Writing nulls here
 // would wipe the last good usage and make a new session look empty.
+// Never clobber `api_updated_at` (owned by /api/oauth/usage) so stale
+// statusline ticks cannot starve authoritative API refreshes.
 if (usagePath && (isNum(curFive) || isNum(curWeek))) {
+  const now = Date.now();
   const usage = { ...cached };
+  const recentApi = Number(cached.api_updated_at || 0) > 0 && now - Number(cached.api_updated_at) < 60_000;
+  let changed = false;
   if (isNum(curFive)) {
-    usage.five_hour = curFive;
-    usage.five_hour_reset_at = fiveReset;
+    const sameWindow = cached.five_hour_reset_at && fiveReset && Number(cached.five_hour_reset_at) === Number(fiveReset);
+    const regressed = recentApi && isNum(cached.five_hour) && sameWindow && curFive < cached.five_hour;
+    if (!regressed) {
+      if (usage.five_hour !== curFive || usage.five_hour_reset_at !== fiveReset) changed = true;
+      usage.five_hour = curFive;
+      usage.five_hour_reset_at = fiveReset;
+    }
   }
   if (isNum(curWeek)) {
-    usage.seven_day = curWeek;
-    usage.seven_day_reset_at = weekReset;
+    const sameWindow = cached.seven_day_reset_at && weekReset && Number(cached.seven_day_reset_at) === Number(weekReset);
+    const regressed = recentApi && isNum(cached.seven_day) && sameWindow && curWeek < cached.seven_day;
+    if (!regressed) {
+      if (usage.seven_day !== curWeek || usage.seven_day_reset_at !== weekReset) changed = true;
+      usage.seven_day = curWeek;
+      usage.seven_day_reset_at = weekReset;
+    }
   }
   usage.session_id = data.session_id;
   usage.transcript_path = data.transcript_path;
-  usage.updated_at = Date.now();
+  usage.statusline_updated_at = now;
+  if (changed || !Number(usage.updated_at)) usage.updated_at = now;
   try { writePrivate(usagePath, JSON.stringify(usage)); } catch { /* cache only */ }
 }
 

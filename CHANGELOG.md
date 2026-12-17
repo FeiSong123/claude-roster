@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to `claude-roster` are documented here.
+
+## 0.3.0 — 2026-12-16
+
+### Added
+- **Per-account & default proxy management (`claude-roster proxy`)**: configure global or dedicated per-account exit proxies (`http://`, `https://`, `socks5://`) in `~/.claude-roster/config.json`, propagated automatically to `run`, `login`, `usage`, and verified by `doctor`.
+- **Zero-dependency PTY limit-dialog observer**: on macOS and Linux interactive TTYs, monitors Claude Code's modal limit dialogs via native `script` with double-confirmation (API 100% check or 2.5s idle-pause check) to fail over silently-stalled sessions in seconds without false-triggering on code/prose output.
+- **Full account lifecycle**: added `claude-roster rename <old> <new>` (migrates profile dir, Keychain, state, usage, session origins, last-session pointers, and proxy binding) and `claude-roster remove <name>` (`rm`).
+- **Machine-readable JSON everywhere**: added `accounts --json` / `limits --json`, and updated `usage --json` to report per-account `ok`/`error` fields (e.g., `account_on_hold`) without failing the whole command with exit code 1.
+- **Universal subcommand `--help` / `-h`**: every subcommand now supports `--help` / `-h` cleanly with exit code 0 and zero side effects.
+- **Clear auth status in `accounts` table**: accounts with `account_on_hold` or expired credentials display `on hold` / `re-login` directly in the status column, and explicitly renamed account IDs are displayed verbatim.
+
+### Fixed
+- Separated `api_updated_at` from `statusline_updated_at` so passive statusline ticks never starve authoritative `/api/oauth/usage` refreshes or the usage watchdog.
+- Fixed `Number(null) === 0` bugs in `usageLimited()` and `weekly-first` sorting; expired windows now reset to `0` in `usageScore()`; limited accounts consistently use `usageCooldownUntil()`.
+- Rebound `currentSessionId` on native `/resume` (`SessionStart` `source: "resume"`) and matched hard-linked transcripts by inode.
+- Hardened `Stop`, `Notification`, `pending` precedence, `SIGTERM` → `SIGKILL` escalation, per-process `currentTranscriptPath` tracking, async `curl` I/O, cwd-scoped startup session linking, and per-account config locks.
+
+## 0.2.0 — 2026-12-06
+- Cross-account hard-linked session sharing (`sync`) for native `/resume`.
+- In-session `/roster` slash commands via hidden `__session-hook`.
+- Added `claude-roster pi` launcher and `dashboard` / `stats` commands.

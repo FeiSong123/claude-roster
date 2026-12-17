@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('../claude-roster.mjs', import.meta.url));
+const hook = fileURLToPath(new URL('../claude-roster-hook.mjs', import.meta.url));
 
 function makeEnv() {
   const dir = mkdtempSync(join(tmpdir(), 'claude-roster-test-'));
@@ -24,10 +26,21 @@ case "$1" in
       echo "https://claude.ai/oauth/authorize?test=1"
       IFS= read -r code
       echo "CODE: $code"
+      mkdir -p "$CLAUDE_CONFIG_DIR"
+      cred='{"claudeAiOauth":{"accessToken":"login-access","refreshToken":"login-refresh","expiresAt":4102444800000,"scopes":["user:profile","user:inference"]}}'
+      if [ "\${FAKE_NO_CRED:-}" = "1" ]; then
+        exit 0
+      elif [ "\${FAKE_CRED:-file}" = "keychain" ]; then
+        hash=$(node -e 'const c=require("node:crypto");process.stdout.write(c.createHash("sha256").update(process.env.CLAUDE_CONFIG_DIR).digest("hex").slice(0,8))')
+        hex=$(printf '%s' "$cred" | od -An -v -tx1 | tr -d ' \n')
+        printf 'add-generic-password -U -s "Claude Code-%s" -a user -X %s\n' "$hash" "$hex" | security -i
+      else
+        printf '%s' "$cred" > "$CLAUDE_CONFIG_DIR/.credentials.json"
+      fi
     else
       email="\${FAKE_EMAIL:-}"
       [ -n "$email" ] || email="$(basename "\${CLAUDE_CONFIG_DIR:-unknown}")@example.com"
-      echo "{\\"loggedIn\\":true,\\"authMethod\\":\\"claude.ai\\",\\"email\\":\\"$email\\",\\"planTier\\":\\"pro\\",\\"subscriptionType\\":\\"pro\\"}"
+      if [ "\${FAKE_AUTH_FAIL:-}" = "1" ]; then echo '{"loggedIn":false}'; else echo "{\\"loggedIn\\":true,\\"authMethod\\":\\"claude.ai\\",\\"email\\":\\"$email\\",\\"planTier\\":\\"pro\\",\\"subscriptionType\\":\\"pro\\"}"; fi
     fi
     ;;
 esac
@@ -43,9 +56,67 @@ exit 0
     theme: 'dark',
     skipDangerousModePermissionPrompt: true,
   }));
+  const curl = join(dir, 'curl');
+  writeFileSync(curl, '#!/bin/sh\nexit 7\n', { mode: 0o755 });
+  chmodSync(curl, 0o755);
+  const keychainDir = join(dir, 'keychain');
+  mkdirSync(keychainDir, { recursive: true });
+  const security = join(dir, 'security');
+  writeFileSync(security, `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+const cmd = args[0];
+const at = name => { const i = args.indexOf(name); return i === -1 ? '' : args[i + 1]; };
+if (cmd === '-i') {
+  let script = fs.readFileSync(0, 'utf8');
+  // macOS splits -i input at ~4096 bytes and runs the truncated first chunk.
+  const tooLong = Buffer.byteLength(script, 'utf8') > 4096;
+  if (tooLong) script = script.slice(0, 4096);
+  const serviceMatch = /(?:^|\\s)-s\\s+"([^"]*)"/.exec(script);
+  const hexMatch = /(?:^|\\s)-X\\s+([0-9a-fA-F]+)/.exec(script);
+  if (serviceMatch && hexMatch) {
+    const svc = serviceMatch[1];
+    const target = path.join(process.env.FAKE_KEYCHAIN_DIR, Buffer.from(svc).toString('hex') + '.json');
+    fs.mkdirSync(process.env.FAKE_KEYCHAIN_DIR, { recursive: true });
+    fs.writeFileSync(target, Buffer.from(hexMatch[1], 'hex'));
+    process.exit(tooLong ? 1 : 0);
+  }
+  process.exit(1);
+}
+const service = at('-s');
+const file = service ? path.join(process.env.FAKE_KEYCHAIN_DIR, Buffer.from(service).toString('hex') + '.json') : '';
+if (cmd === 'find-generic-password') {
+  if (!file || !fs.existsSync(file)) process.exit(44);
+  process.stdout.write(fs.readFileSync(file));
+  process.exit(0);
+}
+if (cmd === 'add-generic-password') {
+  let data = '';
+  if (args.includes('-X')) data = Buffer.from(at('-X'), 'hex').toString('utf8');
+  else if (args.includes('-w')) {
+    const i = args.indexOf('-w');
+    data = args[i + 1] && !String(args[i + 1]).startsWith('-') ? args[i + 1] : fs.readFileSync(0, 'utf8').split('\\n')[0];
+    // macOS reads -w prompts through a 128-byte buffer; mirror that so a
+    // regression back to -w fails the tests instead of corrupting Keychain.
+    if (Buffer.byteLength(data, 'utf8') > 128) data = Buffer.from(data, 'utf8').subarray(0, 128).toString('utf8');
+  }
+  fs.mkdirSync(process.env.FAKE_KEYCHAIN_DIR, { recursive: true });
+  fs.writeFileSync(file, data);
+  process.exit(0);
+}
+if (cmd === 'delete-generic-password') {
+  try { fs.unlinkSync(file); } catch { /* absent */ }
+  process.exit(0);
+}
+process.exit(1);
+`, { mode: 0o755 });
+  chmodSync(security, 0o755);
   const env = {
     ...process.env,
     HOME: home,
+    PATH: `${dir}:${process.env.PATH || ''}`,
+    FAKE_KEYCHAIN_DIR: keychainDir,
     CLAUDE_ROSTER_ROOT: join(dir, 'root'),
     CLAUDE_ROSTER_CLAUDE_BIN: fake,
     CLAUDE_ROSTER_WRAPPER: join(dir, 'no-wrapper'),
@@ -56,12 +127,12 @@ exit 0
 }
 
 function run(args, env) {
-  return spawnSync(process.execPath, [cli, ...args], { env, encoding: 'utf8', timeout: 30000 });
+  return spawnSync(process.execPath, [cli, ...args], { env, encoding: 'utf8', timeout: 90000 });
 }
 
 function runSession(prompt, env) {
   const input = JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, cwd: process.cwd() });
-  return spawnSync(process.execPath, [cli, '__session-hook'], { env, input, encoding: 'utf8', timeout: 30000 });
+  return spawnSync(process.execPath, [cli, '__session-hook'], { env, input, encoding: 'utf8', timeout: 90000 });
 }
 
 test('usage refreshes an expired OAuth token and keeps the rotated token', async () => {
@@ -110,14 +181,16 @@ if (url.endsWith('/v1/oauth/token')) {
     let result = run(['login'], { ...env, FAKE_EMAIL: 'a@example.com' });
     assert.equal(result.status, 0, result.stderr);
     const accountDir = join(env.CLAUDE_ROSTER_ROOT, 'accounts', 'a');
-    writeFileSync(join(accountDir, '.claude-roster-oauth.json'), JSON.stringify({
+    const oldOAuth = {
       claudeAiOauth: {
         accessToken: 'old-access',
         refreshToken: 'old-refresh',
         expiresAt: 1,
         scopes: ['user:profile', 'user:inference'],
       },
-    }));
+    };
+    writeFileSync(join(accountDir, '.claude-roster-oauth.json'), JSON.stringify(oldOAuth));
+    writeFileSync(join(accountDir, '.credentials.json'), JSON.stringify(oldOAuth));
     result = run(['usage', '--account', 'a', '--json'], env);
     assert.equal(result.status, 0, result.stderr);
     const [item] = JSON.parse(result.stdout);
@@ -152,18 +225,29 @@ test('claude-roster smoke', async t => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /'list' was removed.*accounts/);
 
+    // Simulate a 0.1.8 install whose hook still points at the source/npx path.
+    const settingsPath = join(env.CLAUDE_ROSTER_ROOT, 'accounts', 'a', 'settings.json');
+    const seeded = JSON.parse(readFileSync(settingsPath, 'utf8'));
+    seeded.hooks.Stop = [{ hooks: [{ type: 'command', command: cli.replace(/claude-roster\.mjs$/, 'claude-roster-hook.mjs'), args: [], timeout: 99 }] }];
+    writeFileSync(settingsPath, JSON.stringify(seeded));
+
     result = run(['doctor', '--fix'], env);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /Auto-repair/);
     assert.match(result.stdout, /hooks: ok/);
-    const settings = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts', 'a', 'settings.json'), 'utf8'));
+    const settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
     assert.ok(settings.hooks?.Stop?.length);
+    assert.equal(settings.hooks.Stop[0].hooks[0].timeout, 10);
+    assert.equal(settings.hooks.Notification[0].matcher, undefined);
+    assert.equal(settings.hooks.UserPromptSubmit[0].hooks[0].timeout, 45);
 
-    // Hooks must point at stable copies under the state root, not at the
-    // package/npx location or process.execPath (those disappear on upgrade).
+    // Hooks must point at stable wrappers under the state root, not at the
+    // package/npx location. The wrapper pins the absolute Node path so it also
+    // works when `node` is not on PATH (servers, minimal containers).
     const stopHook = settings.hooks.Stop[0].hooks[0];
-    const runtimeHook = join(env.CLAUDE_ROSTER_ROOT, 'runtime', 'claude-roster-hook.mjs');
-    const runtimeStatusline = join(env.CLAUDE_ROSTER_ROOT, 'runtime', 'claude-roster-statusline.mjs');
+    const suffix = process.platform === 'win32' ? '.mjs' : '.sh';
+    const runtimeHook = join(env.CLAUDE_ROSTER_ROOT, 'runtime', `claude-roster-hook${suffix}`);
+    const runtimeStatusline = join(env.CLAUDE_ROSTER_ROOT, 'runtime', `claude-roster-statusline${suffix}`);
     if (process.platform === 'win32') {
       assert.deepEqual(stopHook.args, [runtimeHook]);
     } else {
@@ -180,9 +264,11 @@ test('claude-roster smoke', async t => {
 
     if (process.platform !== 'win32') {
       const eventDir = join(dir, 'events');
+      // Run with no node on PATH: the wrapper must pin the absolute interpreter,
+      // otherwise hooks silently do nothing on servers and failover never fires.
       const hookRun = spawnSync(runtimeHook, [], {
         input: JSON.stringify({ hook_event_name: 'Stop' }),
-        env: { ...env, CLAUDE_ROSTER_EVENT_DIR: eventDir, CLAUDE_ROSTER_ACCOUNT_NAME: 'a' },
+        env: { ...env, PATH: '/nonexistent', CLAUDE_ROSTER_EVENT_DIR: eventDir, CLAUDE_ROSTER_ACCOUNT_NAME: 'a' },
         encoding: 'utf8',
       });
       assert.equal(hookRun.status, 0, hookRun.stderr);
@@ -221,7 +307,7 @@ test('claude-roster smoke', async t => {
     result = run(['login', 'a'], env);
     assert.equal(result.status, 0, result.stderr);
     assert.ok(settings.hooks?.UserPromptSubmit?.[0]?.hooks?.[0]?.args?.includes('__session-hook'));
-    assert.ok(String(settings.statusLine?.command || '').includes('claude-roster-statusline.mjs'));
+    assert.ok(String(settings.statusLine?.command || '').includes('claude-roster-statusline'));
     for (const file of ['roster.md', 'roster-status.md', 'roster-dashboard.md', 'roster-stats.md', 'roster-doctor.md', 'roster-fix.md', 'roster-accounts.md', 'roster-login.md', 'roster-switch.md']) {
       assert.ok(existsSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts', 'a', 'commands', file)), file);
     }
@@ -397,6 +483,24 @@ test('login names accounts after the email prefix', async () => {
     assert.match(result.stdout, /Signed in work-2 — work@other\.com/);
     assert.deepEqual(JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts.json'), 'utf8')), ['work', 'work-2']);
 
+    // Logging in again with an email that already exists updates that account
+    // instead of adding a third, indistinguishable row.
+    result = run(['login'], { ...env, FAKE_EMAIL: 'work@example.com' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Updated work — work@example\.com/);
+    assert.deepEqual(JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts.json'), 'utf8')), ['work', 'work-2']);
+
+    result = run(['--version'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^claude-roster \d+\.\d+\.\d+/);
+
+    // --help on a subcommand must not start OAuth or create an account.
+    const beforeHelp = readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts.json'), 'utf8');
+    result = run(['login', '--help'], { ...env, FAKE_EMAIL: 'nope@example.com' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Usage: claude-roster login/);
+    assert.equal(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts.json'), 'utf8'), beforeHelp);
+
     result = run(['accounts'], env);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /1\s+work\s+Pro/);
@@ -427,6 +531,1090 @@ test('login names accounts after the email prefix', async () => {
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Diagnostics/);
     assert.match(result.stdout, /sessions \[--json\]/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function makeFailoverEnv() {
+  const dir = mkdtempSync(join(tmpdir(), 'claude-roster-failover-'));
+  const home = join(dir, 'home');
+  mkdirSync(join(home, '.claude'), { recursive: true });
+  const fakeJs = join(dir, 'fake-claude.mjs');
+  writeFileSync(fakeJs, `import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('2.1.310'); process.exit(0); }
+if (args[0] === 'auth') {
+  const name = process.env.CLAUDE_ROSTER_ACCOUNT_NAME || (process.env.CLAUDE_CONFIG_DIR || '').split(/[\\\\/]/).pop() || '?';
+  console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: name + '@example.com', planTier: 'pro', subscriptionType: 'pro' }));
+  process.exit(0);
+}
+const account = process.env.CLAUDE_ROSTER_ACCOUNT_NAME || '?';
+appendFileSync(process.env.FAKE_LOG, 'ACCOUNT=' + account + ' PROXY=' + JSON.stringify(process.env.HTTPS_PROXY || '') + ' ARGS=' + JSON.stringify(args) + ' NOTICE=' + JSON.stringify(process.env.CLAUDE_ROSTER_RESUME_MESSAGE || '') + '\\n');
+const eventDir = process.env.CLAUDE_ROSTER_EVENT_DIR;
+const write = (object, name) => {
+  mkdirSync(eventDir, { recursive: true });
+  writeFileSync(join(eventDir, name), JSON.stringify(object));
+};
+if (account !== 'a') process.exit(0);
+if (process.env.FAKE_MODE === 'intruder') {
+  write({ hook_event_name: 'SessionStart', session_id: 'sess-a', _claude_roster_account: 'a' }, 'event-1-start.json');
+  setTimeout(() => {
+    write({ hook_event_name: 'StopFailure', error: 'rate_limit', session_id: 'sess-other',
+      transcript_path: process.env.FAKE_TRANSCRIPT, cwd: process.cwd(), _claude_roster_account: 'a' }, 'event-2-intruder.json');
+    process.exit(0);
+  }, 1200);
+} else if (process.env.FAKE_MODE === 'clear') {
+  write({ hook_event_name: 'SessionStart', source: 'startup', session_id: 'sess-a', _claude_roster_account: 'a' }, 'event-1-start.json');
+  setTimeout(() => {
+    write({ hook_event_name: 'SessionStart', source: 'clear', session_id: 'sess-b', _claude_roster_account: 'a' }, 'event-2-clear.json');
+    write({ hook_event_name: 'StopFailure', error: 'rate_limit', session_id: 'sess-b',
+      transcript_path: process.env.FAKE_TRANSCRIPT, cwd: process.cwd(), _claude_roster_account: 'a' }, 'event-3-failure.json');
+    process.exit(0);
+  }, 1200);
+} else if (process.env.FAKE_MODE === 'usage-limit') {
+  // The 5h window is exhausted while Claude Code waits for the reset. It emits
+  // no Stop/StopFailure, only statusline usage data; the supervisor must still
+  // move the conversation to another account.
+  write({ hook_event_name: 'SessionStart', session_id: 'sess-a', _claude_roster_account: 'a' }, 'event-1-start.json');
+  setTimeout(() => {
+    write({ kind: 'usage', five_hour: 100, seven_day: 20,
+      five_hour_reset_at: Math.floor(Date.now() / 1000) + 600,
+      seven_day_reset_at: Math.floor(Date.now() / 1000) + 86400,
+      session_id: 'sess-a', transcript_path: process.env.FAKE_TRANSCRIPT, account: 'a' }, 'event-usage.json');
+  }, 800);
+  setTimeout(() => process.exit(1), 60000);
+} else if (process.env.FAKE_MODE === 'resume-rebind') {
+  write({ hook_event_name: 'SessionStart', source: 'startup', session_id: 'sess-a', _claude_roster_account: 'a' }, 'event-1-start.json');
+  setTimeout(() => {
+    write({ hook_event_name: 'SessionStart', source: 'resume', session_id: 'sess-resumed',
+      transcript_path: process.env.FAKE_TRANSCRIPT, _claude_roster_account: 'a' }, 'event-2-resume.json');
+    write({ hook_event_name: 'StopFailure', error: 'rate_limit', session_id: 'sess-resumed',
+      transcript_path: process.env.FAKE_TRANSCRIPT, cwd: process.cwd(), _claude_roster_account: 'a' }, 'event-3-failure.json');
+    process.exit(0);
+  }, 600);
+} else if (process.env.FAKE_MODE === 'soft-stop-minimal') {
+  write({ hook_event_name: 'SessionStart', source: 'startup', session_id: 'sess-a', _claude_roster_account: 'a' }, 'event-1-start.json');
+  setTimeout(() => {
+    write({ kind: 'usage', five_hour: 92, seven_day: 20,
+      five_hour_reset_at: Math.floor(Date.now() / 1000) + 1800,
+      seven_day_reset_at: Math.floor(Date.now() / 1000) + 86400,
+      session_id: 'sess-a', transcript_path: process.env.FAKE_TRANSCRIPT, account: 'a' }, 'event-usage.json');
+    // Omit background_tasks and session_crons (as many Claude Code versions do).
+    write({ hook_event_name: 'Stop', session_id: 'sess-a',
+      transcript_path: process.env.FAKE_TRANSCRIPT, cwd: process.cwd(), _claude_roster_account: 'a' }, 'event-2-stop.json');
+  }, 600);
+  setTimeout(() => process.exit(1), 60000);
+} else if (process.env.FAKE_MODE === 'permission-quota-notice') {
+  write({ hook_event_name: 'SessionStart', source: 'startup', session_id: 'sess-a', _claude_roster_account: 'a' }, 'event-1-start.json');
+  setTimeout(() => {
+    write({ hook_event_name: 'Notification', notification_type: 'permission_prompt',
+      title: 'Permission required', message: 'Allow running quota check script?',
+      session_id: 'sess-a', transcript_path: process.env.FAKE_TRANSCRIPT, _claude_roster_account: 'a' }, 'event-2-notice.json');
+  }, 400);
+  setTimeout(() => process.exit(0), 1200);
+} else if (process.env.FAKE_MODE === 'usage-then-stop') {
+  write({ hook_event_name: 'SessionStart', source: 'startup', session_id: 'sess-a', _claude_roster_account: 'a' }, 'event-1-start.json');
+  setTimeout(() => {
+    write({ kind: 'usage', five_hour: 100, seven_day: 20,
+      five_hour_reset_at: Math.floor(Date.now() / 1000) + 1800,
+      seven_day_reset_at: Math.floor(Date.now() / 1000) + 86400,
+      session_id: 'sess-a', transcript_path: process.env.FAKE_TRANSCRIPT, account: 'a' }, 'event-usage.json');
+    // A trailing Stop during the kill grace period must NOT overwrite the hard limit.
+    write({ hook_event_name: 'Stop', session_id: 'sess-a',
+      transcript_path: process.env.FAKE_TRANSCRIPT, cwd: process.cwd(), _claude_roster_account: 'a' }, 'event-2-stop.json');
+  }, 600);
+  setTimeout(() => process.exit(1), 60000);
+} else if (process.env.FAKE_MODE === 'pty-limit') {
+  write({ hook_event_name: 'SessionStart', source: 'startup', session_id: 'sess-a',
+    transcript_path: process.env.FAKE_TRANSCRIPT, _claude_roster_account: 'a' }, 'event-1-start.json');
+  setTimeout(() => {
+    process.stdout.write("\\x1b[33mYou've hit your 5-hour limit\\x1b[0m · resets 2:20am\\n");
+  }, 400);
+  setTimeout(() => process.exit(1), 60000);
+} else if (process.env.FAKE_MODE === 'pty-streaming-prose') {
+  write({ hook_event_name: 'SessionStart', source: 'startup', session_id: 'sess-a',
+    transcript_path: process.env.FAKE_TRANSCRIPT, _claude_roster_account: 'a' }, 'event-1-start.json');
+  setTimeout(() => {
+    process.stdout.write("Checking dialog string: You've hit your 5-hour limit · resets 2:20am\\n");
+    process.stdout.write("Continuing normal code explanation: " + "x".repeat(700) + "\\n");
+  }, 300);
+  setTimeout(() => process.exit(0), 1200);
+} else if (process.env.FAKE_MODE === 'noop') {
+  process.exit(0);
+} else {
+  write({ hook_event_name: 'StopFailure', error: 'rate_limit', session_id: 'sess-a',
+    transcript_path: process.env.FAKE_TRANSCRIPT, cwd: process.cwd(), _claude_roster_account: 'a' }, 'event-3-failure.json');
+  setTimeout(() => process.exit(1), 3000);
+}
+`, { mode: 0o600 });
+  const fake = join(dir, 'claude');
+  writeFileSync(fake, `#!/bin/sh\nexec "${process.execPath}" "${fakeJs}" "$@"\n`, { mode: 0o755 });
+  chmodSync(fake, 0o755);
+  const transcript = join(dir, 'session.jsonl');
+  writeFileSync(transcript, [
+    JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'previous request' }] }, sessionId: 'sess-a', cwd: dir }),
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant' } }),
+  ].join('\n'));
+  const root = join(dir, 'root');
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, 'accounts.json'), JSON.stringify(['a', 'b']));
+  const env = {
+    ...process.env,
+    HOME: home,
+    CLAUDE_ROSTER_ROOT: root,
+    CLAUDE_ROSTER_CLAUDE_BIN: fake,
+    CLAUDE_ROSTER_WRAPPER: join(dir, 'no-wrapper'),
+    CLAUDE_ROSTER_LANG: 'en',
+    CLAUDE_ROSTER_HUD: 'off',
+    NO_COLOR: '1',
+    FAKE_LOG: join(dir, 'invocations.log'),
+    FAKE_TRANSCRIPT: transcript,
+    CLAUDE_ROSTER_AUTO_CONTINUE: '0',
+  };
+  return { dir, env, transcript, fake };
+}
+
+test('failover resumes the transcript and replays run-shaping flags', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, transcript, fake } = makeFailoverEnv();
+  try {
+    const addDir = join(dir, 'extra');
+    const addDir2 = join(dir, 'extra2');
+    mkdirSync(addDir);
+    mkdirSync(addDir2);
+    const result = run(['run', '--permission-mode', 'bypassPermissions', '--dangerously-skip-permissions',
+      '--restricted', '--effort', 'max', '--agent', 'reviewer', '--setting-sources', 'user,project',
+      '--model', 'sonnet', '--add-dir', addDir, addDir2, '--allowedTools', 'Bash', 'Edit', '--', 'do the thing'], {
+      ...env,
+      FAKE_MODE: 'failover',
+      CLAUDE_ROSTER_CLAUDE_BIN: fake,
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    assert.ok(lines.some(line => line.startsWith('ACCOUNT=a ')), lines.join('\n'));
+    const bLine = lines.find(line => line.startsWith('ACCOUNT=b '));
+    assert.ok(bLine, `expected account b to start; got:\n${lines.join('\n')}`);
+    assert.ok(bLine.includes(`--resume","${transcript}`), bLine);
+    assert.match(bLine, /--permission-mode","bypassPermissions/);
+    assert.match(bLine, /--dangerously-skip-permissions/);
+    assert.match(bLine, /--model","sonnet/);
+    assert.match(bLine, /--restricted/);
+    assert.match(bLine, /--effort","max/);
+    assert.match(bLine, /--agent","reviewer/);
+    assert.match(bLine, /--setting-sources","user,project/);
+    assert.ok(bLine.includes(addDir) && bLine.includes(addDir2), bLine);
+    assert.match(bLine, /--allowedTools","Bash","Edit/);
+    assert.doesNotMatch(bLine, /do the thing/);
+    assert.doesNotMatch(bLine, /--continue/);
+    const state = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'state.json'), 'utf8'));
+    assert.ok(Number(state.accounts.a.cooldown_until) > Date.now());
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an exhausted usage window fails over without a Stop hook', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, transcript, fake } = makeFailoverEnv();
+  try {
+    const result = run(['run'], { ...env, FAKE_MODE: 'usage-limit', CLAUDE_ROSTER_CLAUDE_BIN: fake });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    assert.ok(lines.some(line => line.startsWith('ACCOUNT=a ')), lines.join('\n'));
+    const bLine = lines.find(line => line.startsWith('ACCOUNT=b '));
+    assert.ok(bLine, `expected account b to start; got:\n${lines.join('\n')}`);
+    assert.ok(bLine.includes(`--resume","${transcript}`), bLine);
+    const state = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'state.json'), 'utf8'));
+    assert.ok(Number(state.accounts.a.cooldown_until) > Date.now());
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('events from another session id cannot pause the supervised session', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, fake } = makeFailoverEnv();
+  try {
+    const result = run(['run'], { ...env, FAKE_MODE: 'intruder', CLAUDE_ROSTER_CLAUDE_BIN: fake });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    assert.equal(lines.length, 1, `no failover expected:\n${lines.join('\n')}`);
+    assert.ok(lines[0].startsWith('ACCOUNT=a '));
+    const state = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'state.json'), 'utf8'));
+    assert.ok(!state.accounts?.a?.cooldown_until, 'intruder event must not cool down the account');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('login migrates the credential from the temporary profile to the account', () => {
+  if (process.platform !== 'darwin') return;
+  const { dir, env } = makeEnv();
+  try {
+    const result = run(['login'], { ...env, FAKE_EMAIL: 'k@example.com', FAKE_CRED: 'keychain' });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.match(result.stdout, /Signed in k — k@example\.com/);
+    const keychainDir = env.FAKE_KEYCHAIN_DIR;
+    const files = readdirSync(keychainDir).filter(file => file.endsWith('.json'));
+    // One item for each supported service name, both belonging to the final
+    // account path; the temporary profile's item must be gone.
+    assert.equal(files.length, 2, `expected both final-account keychain items; got ${files.join(', ')}`);
+    const services = files.map(file => Buffer.from(file.replace(/\.json$/, ''), 'hex').toString());
+    assert.ok(services.every(service => /^Claude Code-credentials-/.test(service) || /^Claude Code-[0-9a-f]{8}$/.test(service)), services.join(', '));
+    assert.equal(new Set(services.map(service => service.split('-').pop())).size, 1, services.join(', '));
+    for (const file of files) {
+      const stored = JSON.parse(readFileSync(join(keychainDir, file), 'utf8'));
+      assert.equal(stored.claudeAiOauth.accessToken, 'login-access');
+    }
+    const fallback = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts', 'k', '.claude-roster-oauth.json'), 'utf8'));
+    assert.equal(fallback.claudeAiOauth.refreshToken, 'login-refresh');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('login keeps the temporary profile when the credential cannot be read', () => {
+  const { dir, env } = makeEnv();
+  try {
+    // Point the Keychain reads at an empty store and suppress the file store.
+    const emptyBin = join(dir, 'empty-bin');
+    mkdirSync(emptyBin, { recursive: true });
+    const failing = join(emptyBin, 'security');
+    writeFileSync(failing, '#!/bin/sh\nexit 44\n', { mode: 0o755 });
+    chmodSync(failing, 0o755);
+    const result = run(['login'], {
+      ...env,
+      FAKE_EMAIL: 'x@example.com',
+      FAKE_NO_CRED: '1',
+      PATH: `${emptyBin}:${join(dir, 'bin')}:${env.PATH || ''}`,
+    });
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    assert.match(result.stderr, /could not read the new credential/i);
+    assert.ok(!existsSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts.json')));
+    const pending = readdirSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts')).filter(name => name.startsWith('.login-'));
+    assert.equal(pending.length, 1, 'the temporary profile must survive for a retry');
+    const record = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'pending-login.json'), 'utf8'));
+    assert.equal(record.pending, pending[0]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('prepare never overwrites an unparseable .claude.json', () => {
+  const { dir, env } = makeEnv();
+  try {
+    let result = run(['login'], { ...env, FAKE_EMAIL: 'c@example.com' });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const configPath = join(env.CLAUDE_ROSTER_ROOT, 'accounts', 'c', '.claude.json');
+    const corrupt = '{"oauthAccount":{"emailAddress":"c@example.com"},"projects":{';
+    writeFileSync(configPath, corrupt);
+    const project = join(dir, 'project');
+    mkdirSync(project, { recursive: true });
+    result = run(['prepare', project], env);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.equal(readFileSync(configPath, 'utf8'), corrupt);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('/clear rebinds the supervised session id and still fails over', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, transcript, fake } = makeFailoverEnv();
+  try {
+    const result = run(['run'], { ...env, FAKE_MODE: 'clear', CLAUDE_ROSTER_CLAUDE_BIN: fake });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    const bLine = lines.find(line => line.startsWith('ACCOUNT=b '));
+    assert.ok(bLine, `expected failover after /clear; got:\n${lines.join('\n')}`);
+    assert.ok(bLine.includes(`--resume","${transcript}`), bLine);
+    const state = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'state.json'), 'utf8'));
+    assert.ok(Number(state.accounts.a.cooldown_until) > Date.now());
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('login recovers a stranded pending credential instead of starting OAuth again', () => {
+  const { dir, env } = makeEnv();
+  try {
+    let result = run(['login'], { ...env, FAKE_EMAIL: 'x@example.com', FAKE_NO_CRED: '1' });
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    const pending = readdirSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts')).find(name => name.startsWith('.login-'));
+    assert.ok(pending);
+    writeFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts', pending, '.credentials.json'), JSON.stringify({
+      claudeAiOauth: {
+        accessToken: 'recovered-access',
+        refreshToken: 'recovered-refresh',
+        expiresAt: Date.now() + 3600_000,
+        scopes: ['user:profile', 'user:inference'],
+      },
+    }));
+    result = run(['login'], { ...env, FAKE_EMAIL: 'x@example.com' });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.match(result.stdout, /Recovered the previous unfinished login/);
+    assert.match(result.stdout, /Signed in x — x@example\.com/);
+    assert.doesNotMatch(result.stdout, /ARGS: auth login/);
+    assert.deepEqual(JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts.json'), 'utf8')), ['x']);
+    assert.ok(!existsSync(join(env.CLAUDE_ROSTER_ROOT, 'pending-login.json')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('credential refresh preserves MCP/plugin keys from the primary Keychain item', { skip: process.platform !== 'darwin' }, () => {
+  const { dir, env } = makeEnv();
+  const bin = join(dir, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const curl = join(bin, 'curl');
+  writeFileSync(curl, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const url = args[args.length - 1];
+let dataFile = '';
+const headers = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--data') dataFile = String(args[i + 1]).replace(/^@/, '');
+  if (args[i] === '-H' && String(args[i + 1]).startsWith('@')) headers.push(fs.readFileSync(String(args[i + 1]).slice(1), 'utf8'));
+}
+if (url.endsWith('/v1/oauth/token')) {
+  const body = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+  if (body.refresh_token !== 'legacy-refresh') process.exit(2);
+  process.stdout.write(JSON.stringify({ access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 28800, refresh_token_expires_in: 86400, scope: 'user:profile user:inference' }));
+} else if (url.endsWith('/api/oauth/usage')) {
+  if (!headers.join('\\n').includes('Bearer new-access')) process.exit(3);
+  process.stdout.write(JSON.stringify({ five_hour: { utilization: 5 }, seven_day: { utilization: 6 } }) + '\\n200');
+} else process.exit(4);
+`, { mode: 0o755 });
+  try {
+    env.PATH = `${bin}:${env.PATH}`;
+    let result = run(['login'], { ...env, FAKE_EMAIL: 'a@example.com' });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const accountDir = join(env.CLAUDE_ROSTER_ROOT, 'accounts', 'a');
+    rmSync(join(accountDir, '.credentials.json'), { force: true });
+    rmSync(join(accountDir, '.claude-roster-oauth.json'), { force: true });
+    const hash = createHash('sha256').update(accountDir).digest('hex').slice(0, 8);
+    const writeStore = (service, value) => writeFileSync(join(env.FAKE_KEYCHAIN_DIR, Buffer.from(service).toString('hex') + '.json'), JSON.stringify(value));
+    const primary = { claudeAiOauth: { accessToken: 'old-primary', refreshToken: 'primary-refresh', expiresAt: 1 }, mcpOAuth: { server: 'x', blob: 'a'.repeat(2500) }, keychainOverflow: { secret: 'y' } };
+    const legacy = { claudeAiOauth: { accessToken: 'old-legacy', refreshToken: 'legacy-refresh', expiresAt: 2 } };
+    writeStore(`Claude Code-${hash}`, primary);
+    writeStore(`Claude Code-credentials-${hash}`, legacy);
+
+    result = run(['usage', '--account', 'a', '--json'], env);
+    assert.equal(result.status, 0, result.stderr);
+    for (const service of [`Claude Code-${hash}`, `Claude Code-credentials-${hash}`]) {
+      const stored = JSON.parse(readFileSync(join(env.FAKE_KEYCHAIN_DIR, Buffer.from(service).toString('hex') + '.json'), 'utf8'));
+      assert.equal(stored.claudeAiOauth.accessToken, 'new-access', service);
+      assert.equal(stored.mcpOAuth.server, 'x', service);
+      assert.equal(stored.mcpOAuth.blob.length, 2500, service);
+      assert.equal(stored.keychainOverflow.secret, 'y', service);
+    }
+    const fallback = JSON.parse(readFileSync(join(accountDir, '.claude-roster-oauth.json'), 'utf8'));
+    assert.deepEqual(Object.keys(fallback), ['claudeAiOauth']);
+    assert.equal(fallback.claudeAiOauth.accessToken, 'new-access');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('single-value --plugin-dir does not capture the positional prompt', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, fake } = makeFailoverEnv();
+  try {
+    const pluginDir = join(dir, 'plugin');
+    mkdirSync(pluginDir);
+    const result = run(['run', '--plugin-dir', pluginDir, 'do the thing'], {
+      ...env, FAKE_MODE: 'failover', CLAUDE_ROSTER_CLAUDE_BIN: fake,
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    const bLine = lines.find(line => line.startsWith('ACCOUNT=b '));
+    assert.ok(bLine, lines.join('\n'));
+    assert.ok(bLine.includes(pluginDir), bLine);
+    assert.doesNotMatch(bLine, /do the thing/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('recovery keeps the pending profile when auth status is unavailable', () => {
+  const { dir, env } = makeEnv();
+  try {
+    let result = run(['login'], { ...env, FAKE_EMAIL: 'x@example.com', FAKE_NO_CRED: '1' });
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    const pending = readdirSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts')).find(name => name.startsWith('.login-'));
+    assert.ok(pending);
+    writeFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts', pending, '.credentials.json'), JSON.stringify({
+      claudeAiOauth: {
+        accessToken: 'pending-access',
+        refreshToken: 'pending-refresh',
+        expiresAt: Date.now() + 3600_000,
+        scopes: ['user:profile', 'user:inference'],
+      },
+    }));
+    result = run(['login'], { ...env, FAKE_EMAIL: 'x@example.com', FAKE_AUTH_FAIL: '1' });
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    assert.ok(existsSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts', pending)), 'the stranded profile must survive');
+    const record = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'pending-login.json'), 'utf8'));
+    assert.equal(record.pending, pending);
+    assert.ok(!existsSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts.json')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function makePiEnv() {
+  const { dir, env } = makeEnv();
+  const root = env.CLAUDE_ROSTER_ROOT;
+  mkdirSync(join(root, 'accounts'), { recursive: true });
+  writeFileSync(join(root, 'accounts.json'), JSON.stringify(['a', 'b']));
+  for (const name of ['a', 'b']) {
+    const accountDir = join(root, 'accounts', name);
+    mkdirSync(accountDir, { recursive: true });
+    writeFileSync(join(accountDir, '.credentials.json'), JSON.stringify({
+      claudeAiOauth: {
+        accessToken: `tok-${name}`,
+        refreshToken: `refresh-${name}`,
+        expiresAt: Date.now() + 3600_000,
+        scopes: ['user:profile', 'user:inference'],
+      },
+    }));
+  }
+  const fakeJs = join(dir, 'fake-pi.mjs');
+  writeFileSync(fakeJs, `import { appendFileSync } from 'node:fs';
+const account = process.env.CLAUDE_ROSTER_ACCOUNT_NAME || '?';
+appendFileSync(process.env.FAKE_PI_LOG, JSON.stringify({
+  account, token: process.env.ANTHROPIC_AUTH_TOKEN, args: process.argv.slice(2),
+}) + '\\n');
+if (process.env.FAKE_PI_MODE === 'limit' && account === 'a') {
+  console.error('429 usage limit reached for this account');
+  process.exit(1);
+}
+process.exit(0);
+`, { mode: 0o600 });
+  const fakePi = join(dir, 'pi');
+  writeFileSync(fakePi, `#!/bin/sh\nexec "${process.execPath}" "${fakeJs}" "$@"\n`, { mode: 0o755 });
+  chmodSync(fakePi, 0o755);
+  env.CLAUDE_ROSTER_PI_BIN = fakePi;
+  env.FAKE_PI_LOG = join(dir, 'pi.log');
+  return { dir, env, fakePi };
+}
+
+test('pi command starts on the best account and injects its OAuth token', () => {
+  const { dir, env } = makePiEnv();
+  try {
+    const result = run(['pi', '--model', 'claude-opus-5-5'], env);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const calls = readFileSync(env.FAKE_PI_LOG, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].account, 'a');
+    assert.equal(calls[0].token, 'tok-a');
+    assert.deepEqual(calls[0].args.slice(0, 2), ['--provider', 'anthropic']);
+    assert.ok(calls[0].args.includes('--model'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pi command cools down a limited account and resumes on another', () => {
+  const { dir, env } = makePiEnv();
+  try {
+    const result = run(['pi'], { ...env, FAKE_PI_MODE: 'limit' });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const calls = readFileSync(env.FAKE_PI_LOG, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(calls.length, 2, JSON.stringify(calls));
+    assert.equal(calls[0].account, 'a');
+    assert.equal(calls[0].token, 'tok-a');
+    assert.equal(calls[1].account, 'b');
+    assert.equal(calls[1].token, 'tok-b');
+    assert.ok(calls[1].args.includes('--continue'), JSON.stringify(calls[1].args));
+    const state = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'state.json'), 'utf8'));
+    assert.ok(Number(state.accounts.a.cooldown_until) > Date.now());
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('auto-continue sends one short Continue with a neutral hidden instruction and notice', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, fake } = makeFailoverEnv();
+  try {
+    const result = run(['run'], {
+      ...env,
+      FAKE_MODE: 'failover',
+      CLAUDE_ROSTER_CLAUDE_BIN: fake,
+      CLAUDE_ROSTER_AUTO_CONTINUE: '1',
+      CLAUDE_ROSTER_LANG: 'en',
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    const bLine = lines.find(line => line.startsWith('ACCOUNT=b '));
+    assert.ok(bLine, lines.join('\n'));
+    const args = JSON.parse(bLine.split(' ARGS=')[1].split(' NOTICE=')[0]);
+    assert.equal(args[args.length - 1], 'Continue');
+    const noteIndex = args.indexOf('--append-system-prompt');
+    assert.ok(noteIndex !== -1, JSON.stringify(args));
+    assert.match(args[noteIndex + 1], /Continue the same task from the current state/);
+    assert.doesNotMatch(args[noteIndex + 1], /account limit|interrupted|额度|切到/i);
+    assert.ok(!args.some(arg => arg.includes('[claude-roster]')), 'the long note must not be a visible message');
+    const notice = JSON.parse(bLine.split(' NOTICE=')[1]);
+    assert.match(notice, /继续|continuing/i);
+    assert.doesNotMatch(notice, /switched|account limit|额度|切到/i);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('SessionStart hook shows the resume notice as a system message', { skip: process.platform === 'win32' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'claude-roster-notice-'));
+  const notice = 'claude-roster: switched from a to b.';
+  const call = (payload, extra = {}) => spawnSync(process.execPath, [hook], {
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      HOME: dir,
+      CLAUDE_ROSTER_EVENT_DIR: join(dir, 'events'),
+      CLAUDE_ROSTER_RESUME_MESSAGE: notice,
+      CLAUDE_ROSTER_RESUME_AT: String(Date.now()),
+      ...extra,
+    },
+  });
+  try {
+    // The switch notice is display-only and rendered above the input as a
+    // system message; it is never a user prompt in the transcript.
+    let result = call({ hook_event_name: 'SessionStart', source: 'startup', session_id: 's1' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { systemMessage: notice });
+
+    // /clear and /compact start a new transcript; a stale switch notice must
+    // not reappear there.
+    for (const source of ['clear', 'compact']) {
+      result = call({ hook_event_name: 'SessionStart', source, session_id: 's2' });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout.trim(), '');
+    }
+
+    // A notice older than the failover window is stale.
+    result = call({ hook_event_name: 'SessionStart', source: 'startup', session_id: 's3' },
+      { CLAUDE_ROSTER_RESUME_AT: String(Date.now() - 10 * 60 * 1000) });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), '');
+
+    // Other hook events never render the notice.
+    result = call({ hook_event_name: 'UserPromptSubmit', session_id: 's4' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), '');
+
+    // Every invocation still records its event for the supervisor.
+    assert.equal(readdirSync(join(dir, 'events')).length, 5);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('session links make every account see all sessions without duplicating files', t => {
+  const { dir, env } = makeEnv();
+  try {
+    assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'a@example.com' }).status, 0);
+    assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'b@example.com' }).status, 0);
+
+    const root = env.CLAUDE_ROSTER_ROOT;
+    const cwd = '/tmp/shared-project';
+    const hash = cwd.replace(/[^A-Za-z0-9]/g, '-');
+    const sessionId = '11111111-2222-4333-8444-555555555555';
+    const sourceDir = join(root, 'accounts', 'a', 'projects', hash);
+    mkdirSync(join(sourceDir, 'memory'), { recursive: true });
+    const transcript = join(sourceDir, `${sessionId}.jsonl`);
+    writeFileSync(transcript, [
+      JSON.stringify({ type: 'user', message: { role: 'user', content: 'hello from a' }, sessionId }),
+      JSON.stringify({ type: 'assistant', message: { role: 'assistant', model: 'claude-sonnet-4-6', usage: { input_tokens: 10, output_tokens: 2 }, content: [] }, sessionId }),
+    ].join('\n') + '\n');
+    writeFileSync(join(sourceDir, 'memory', 'note.md'), 'a-only memory\n');
+
+    let result = run(['sync'], env);
+    assert.equal(result.status, 0, result.stderr);
+
+    const linked = join(root, 'accounts', 'b', 'projects', hash, `${sessionId}.jsonl`);
+    assert.ok(existsSync(linked), 'account b should see the session');
+    assert.equal(statSync(linked).ino, statSync(transcript).ino, 'mirror must be a hard link');
+    assert.ok(!existsSync(join(root, 'accounts', 'b', 'projects', hash, 'memory')), 'memory stays per account');
+
+    // The picker view and the CLI list the same file once, under its owner.
+    result = run(['sessions', '--cwd', cwd, '--json'], env);
+    assert.equal(result.status, 0, result.stderr);
+    const listed = JSON.parse(result.stdout);
+    assert.equal(listed.sessions.filter(s => s.session_id === sessionId).length, 1);
+    assert.equal(listed.sessions.find(s => s.session_id === sessionId).account, 'a');
+
+    // Borrowed sessions are not counted as account b's token usage.
+    result = run(['stats', '--days 30', '--account', 'b', '--json'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).accounts.reduce((n, row) => n + row.files, 0), 0);
+    result = run(['stats', '--days 30', '--account', 'a', '--json'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).accounts.reduce((n, row) => n + row.files, 0), 1);
+
+    // A second sync is a no-op and never replaces the linked file.
+    result = run(['sync'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /b: 0 session links added/);
+    assert.equal(statSync(linked).ino, statSync(transcript).ino);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('statusline updates do not starve authoritative API usage refresh', () => {
+  const { dir, env } = makeEnv();
+  const bin = join(dir, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const curl = join(bin, 'curl');
+  writeFileSync(curl, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const url = args[args.length - 1];
+if (url.endsWith('/api/oauth/usage')) {
+  process.stdout.write(JSON.stringify({
+    five_hour: { utilization: 100, resets_at: '2026-12-08T15:00:00Z' },
+    seven_day: { utilization: 25, resets_at: '2026-12-12T12:00:00Z' },
+  }) + '\\n200');
+} else process.exit(4);
+`, { mode: 0o755 });
+  chmodSync(curl, 0o755);
+  try {
+    let result = run(['login'], { ...env, FAKE_EMAIL: 'a@example.com' });
+    assert.equal(result.status, 0, result.stderr);
+    // Simulate statusline writing a fresh `updated_at` with stale 55% usage
+    // (no `api_updated_at`).
+    mkdirSync(join(env.CLAUDE_ROSTER_ROOT, 'usage'), { recursive: true });
+    writeFileSync(join(env.CLAUDE_ROSTER_ROOT, 'usage', 'a.json'), JSON.stringify({
+      five_hour: 55,
+      seven_day: 20,
+      updated_at: Date.now(),
+      statusline_updated_at: Date.now(),
+    }));
+    result = run(['usage', '--account', 'a', '--max-age', '600', '--json'], {
+      ...env,
+      PATH: `${bin}:${env.PATH}`,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const [item] = JSON.parse(result.stdout);
+    assert.equal(item.ok, true);
+    assert.equal(item.usage.five_hour, 100);
+    assert.ok(Number(item.usage.api_updated_at) > 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('usageLimited skips 100% account even when reset_at is null and ignores expired windows in score', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, fake } = makeFailoverEnv();
+  try {
+    const usageDir = join(env.CLAUDE_ROSTER_ROOT, 'usage');
+    mkdirSync(usageDir, { recursive: true });
+    const now = Date.now();
+    // Case 1: account a is at 100% with null resets_at -> MUST be skipped, pick b.
+    writeFileSync(join(usageDir, 'a.json'), JSON.stringify({
+      five_hour: 100, seven_day: 10, five_hour_reset_at: null, seven_day_reset_at: null,
+      api_updated_at: now, updated_at: now, source: 'api',
+    }));
+    writeFileSync(join(usageDir, 'b.json'), JSON.stringify({
+      five_hour: 20, seven_day: 20, five_hour_reset_at: Math.floor(now / 1000) + 3600,
+      seven_day_reset_at: Math.floor(now / 1000) + 86400,
+      api_updated_at: now, updated_at: now, source: 'api',
+    }));
+    let result = run(['run'], { ...env, FAKE_MODE: 'noop', CLAUDE_ROSTER_CLAUDE_BIN: fake });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    let lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    assert.ok(lines[0].startsWith('ACCOUNT=b '), `expected b when a has null reset_at; got ${lines[0]}`);
+
+    // Case 2: account a's old 95% 5h window already expired -> effective score is 5, beats b's 50.
+    rmSync(env.FAKE_LOG, { force: true });
+    writeFileSync(join(usageDir, 'a.json'), JSON.stringify({
+      five_hour: 95, seven_day: 5,
+      five_hour_reset_at: Math.floor(now / 1000) - 60,
+      seven_day_reset_at: Math.floor(now / 1000) + 86400,
+      api_updated_at: now, updated_at: now, source: 'api',
+    }));
+    writeFileSync(join(usageDir, 'b.json'), JSON.stringify({
+      five_hour: 50, seven_day: 50,
+      five_hour_reset_at: Math.floor(now / 1000) + 3600,
+      seven_day_reset_at: Math.floor(now / 1000) + 86400,
+      api_updated_at: now, updated_at: now, source: 'api',
+    }));
+    result = run(['run'], { ...env, FAKE_MODE: 'noop', CLAUDE_ROSTER_CLAUDE_BIN: fake });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    assert.ok(lines[0].startsWith('ACCOUNT=a '), `expected a with expired 5h window; got ${lines[0]}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('/resume SessionStart rebinds the supervised session id and still fails over', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, transcript, fake } = makeFailoverEnv();
+  try {
+    const result = run(['run'], { ...env, FAKE_MODE: 'resume-rebind', CLAUDE_ROSTER_CLAUDE_BIN: fake });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    const bLine = lines.find(line => line.startsWith('ACCOUNT=b '));
+    assert.ok(bLine, `expected failover after /resume; got:\n${lines.join('\n')}`);
+    assert.ok(bLine.includes(`--resume","${transcript}`), bLine);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Stop soft-threshold failover works when background_tasks and session_crons are omitted', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, fake } = makeFailoverEnv();
+  try {
+    const result = run(['run'], {
+      ...env,
+      FAKE_MODE: 'soft-stop-minimal',
+      CLAUDE_ROSTER_CLAUDE_BIN: fake,
+      CLAUDE_ROSTER_AUTO_CONTINUE: '1',
+      // The default threshold is now 100 (no protection line); pin 90 here so this
+      // test keeps exercising the soft-threshold failover path.
+      CLAUDE_ROSTER_THRESHOLD: '90',
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    const bLine = lines.find(line => line.startsWith('ACCOUNT=b '));
+    assert.ok(bLine, `expected soft failover on Stop without background_tasks; got:\n${lines.join('\n')}`);
+    const args = JSON.parse(bLine.split(' ARGS=')[1].split(' NOTICE=')[0]);
+    assert.notEqual(args[args.length - 1], 'Continue', 'completed turn must not inject Continue');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('permission_prompt notification containing quota does not false-trigger failover', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, fake } = makeFailoverEnv();
+  try {
+    const result = run(['run'], { ...env, FAKE_MODE: 'permission-quota-notice', CLAUDE_ROSTER_CLAUDE_BIN: fake });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    assert.equal(lines.length, 1, `unexpected failover on permission prompt:\n${lines.join('\n')}`);
+    assert.ok(lines[0].startsWith('ACCOUNT=a '));
+    const state = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'state.json'), 'utf8'));
+    assert.ok(!state.accounts?.a?.cooldown_until);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('trailing Stop during kill window does not overwrite hard usage limit auto-continue', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, fake } = makeFailoverEnv();
+  try {
+    const result = run(['run'], {
+      ...env,
+      FAKE_MODE: 'usage-then-stop',
+      CLAUDE_ROSTER_CLAUDE_BIN: fake,
+      CLAUDE_ROSTER_AUTO_CONTINUE: '1',
+      CLAUDE_ROSTER_LANG: 'en',
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    const bLine = lines.find(line => line.startsWith('ACCOUNT=b '));
+    assert.ok(bLine, `expected failover to b; got:\n${lines.join('\n')}`);
+    const args = JSON.parse(bLine.split(' ARGS=')[1].split(' NOTICE=')[0]);
+    assert.equal(args[args.length - 1], 'Continue', 'hard usage limit must keep completed=false and auto-continue');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('proxy command manages default and per-account proxies and propagates them to spawned sessions', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, fake } = makeFailoverEnv();
+  try {
+    let result = run(['proxy', 'set', 'http://127.0.0.1:19090'], env);
+    assert.equal(result.status, 0, result.stderr);
+    result = run(['proxy', 'set', 'a', 'http://127.0.0.1:19091'], env);
+    assert.equal(result.status, 0, result.stderr);
+
+    result = run(['proxy', '--json'], env);
+    assert.equal(result.status, 0, result.stderr);
+    const view = JSON.parse(result.stdout);
+    assert.equal(view.default.url, 'http://127.0.0.1:19090');
+    assert.equal(view.accounts.find(x => x.name === 'a').proxy, 'http://127.0.0.1:19091');
+    assert.equal(view.accounts.find(x => x.name === 'a').dedicated, true);
+    assert.equal(view.accounts.find(x => x.name === 'b').proxy, 'http://127.0.0.1:19090');
+    assert.equal(view.accounts.find(x => x.name === 'b').dedicated, false);
+
+    // Invalid proxy URL is rejected.
+    result = run(['proxy', 'set', 'not-a-url'], env);
+    assert.equal(result.status, 1);
+
+    // Launching account a injects its dedicated proxy into the child environment.
+    result = run(['run', '--account', 'a'], { ...env, FAKE_MODE: 'noop', CLAUDE_ROSTER_CLAUDE_BIN: fake });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    assert.match(lines[0], /ACCOUNT=a PROXY="http:\/\/127\.0\.0\.1:19091"/);
+
+    // Clearing dedicated proxy falls back to default, clearing default removes it.
+    assert.equal(run(['proxy', 'clear', 'a'], env).status, 0);
+    assert.equal(run(['proxy', 'clear'], env).status, 0);
+    const cleared = JSON.parse(run(['proxy', '--json'], env).stdout);
+    assert.equal(cleared.config.proxy, null);
+    assert.deepEqual(cleared.config.accountProxies, {});
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('PTY observer fails over on silent limit dialog and ignores streaming prose', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, transcript, fake } = makeFailoverEnv();
+  try {
+    // 1. Silent limit dialog (no hooks emitted) triggers failover via PTY + idle confirm.
+    let result = run(['run'], {
+      ...env,
+      FAKE_MODE: 'pty-limit',
+      CLAUDE_ROSTER_CLAUDE_BIN: fake,
+      CLAUDE_ROSTER_PTY: 'force',
+      CLAUDE_ROSTER_PTY_IDLE_MS: '400',
+      CLAUDE_ROSTER_AUTO_CONTINUE: '1',
+      CLAUDE_ROSTER_LANG: 'en',
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    let lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    const bLine = lines.find(line => line.startsWith('ACCOUNT=b '));
+    assert.ok(bLine, `expected PTY failover to b; got:\n${lines.join('\n')}`);
+    assert.ok(bLine.includes(`--resume","${transcript}`), bLine);
+    const args = JSON.parse(bLine.split(' ARGS=')[1].split(' NOTICE=')[0]);
+    assert.equal(args[args.length - 1], 'Continue');
+    const state = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'state.json'), 'utf8'));
+    assert.ok(Number(state.accounts.a.cooldown_until) > Date.now());
+
+    // 2. Streaming prose mentioning the dialog string must NOT false-trigger failover.
+    rmSync(env.FAKE_LOG, { force: true });
+    rmSync(join(env.CLAUDE_ROSTER_ROOT, 'state.json'), { force: true });
+    result = run(['run'], {
+      ...env,
+      FAKE_MODE: 'pty-streaming-prose',
+      CLAUDE_ROSTER_CLAUDE_BIN: fake,
+      CLAUDE_ROSTER_PTY: 'force',
+      CLAUDE_ROSTER_PTY_IDLE_MS: '400',
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    assert.equal(lines.length, 1, `unexpected failover on streaming prose:\n${lines.join('\n')}`);
+    assert.ok(lines[0].startsWith('ACCOUNT=a '));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('remove command cleans up account profile, state, usage, and proxy binding', () => {
+  const { dir, env } = makeEnv();
+  try {
+    assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'a@example.com' }).status, 0);
+    assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'b@example.com' }).status, 0);
+    assert.equal(run(['proxy', 'set', 'a', 'http://127.0.0.1:19091'], env).status, 0);
+
+    const result = run(['remove', 'a@example.com'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts.json'), 'utf8')), ['b']);
+    assert.ok(!existsSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts', 'a')));
+    const info = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'accounts-info.json'), 'utf8'));
+    assert.equal(info.a, undefined);
+    const cfg = JSON.parse(readFileSync(join(env.CLAUDE_ROSTER_ROOT, 'config.json'), 'utf8'));
+    assert.equal(cfg.accountProxies?.a, undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('rename command migrates profile dir, Keychain, state, usage, proxy, session origins, and last-session pointers', () => {
+  const { dir, env } = makeEnv();
+  try {
+    const credMode = process.platform === 'darwin' ? 'keychain' : 'file';
+    assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'cornell@example.com', FAKE_CRED: credMode }).status, 0);
+    assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'judge@example.com', FAKE_CRED: credMode }).status, 0);
+    assert.equal(run(['proxy', 'set', 'cornell', 'http://127.0.0.1:19091'], env).status, 0);
+
+    const root = env.CLAUDE_ROSTER_ROOT;
+    const oldTranscript = join(root, 'accounts', 'cornell', 'projects', '-tmp-p', 'sess-1.jsonl');
+    const expectedNewTranscript = join(root, 'accounts', 'cornell-pro', 'projects', '-tmp-p', 'sess-1.jsonl');
+    mkdirSync(join(root, 'usage'), { recursive: true });
+    mkdirSync(join(root, 'last-session'), { recursive: true });
+    writeFileSync(join(root, 'state.json'), JSON.stringify({
+      version: 1,
+      accounts: { cornell: { cooldown_until: Date.now() + 60_000, cooldown_reason: 'rate_limit' } },
+    }));
+    writeFileSync(join(root, 'usage', 'cornell.json'), JSON.stringify({
+      five_hour: 42, seven_day: 15, transcript_path: oldTranscript, updated_at: Date.now(),
+    }));
+    writeFileSync(join(root, 'usage', 'cornell.auth-error.json'), JSON.stringify({
+      error: 'account_on_hold', at: Date.now(),
+    }));
+    writeFileSync(join(root, 'session-origins.json'), JSON.stringify({ 'sess-1': 'cornell', 'sess-2': 'judge' }));
+    const lastRec = { account: 'cornell', session_id: 'sess-1', transcript_path: oldTranscript, cwd: '/tmp/p', updated_at: Date.now() };
+    writeFileSync(join(root, 'last-session.json'), JSON.stringify(lastRec));
+    writeFileSync(join(root, 'last-session', 'cornell.json'), JSON.stringify(lastRec));
+
+    // Reject invalid / duplicate / unknown targets before mutating anything.
+    assert.equal(run(['rename', 'cornell', '../bad'], env).status, 1);
+    assert.equal(run(['rename', 'cornell', 'judge'], env).status, 1);
+    assert.equal(run(['rename', 'nonexistent', 'x'], env).status, 1);
+    assert.equal(run(['rename', 'cornell', 'cornell'], env).status, 1);
+
+    // Rename by email resolves and migrates everything cleanly.
+    const result = run(['rename', 'cornell@example.com', 'cornell-pro'], env);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.match(result.stdout, /cornell → cornell-pro/);
+
+    assert.deepEqual(JSON.parse(readFileSync(join(root, 'accounts.json'), 'utf8')), ['cornell-pro', 'judge']);
+    assert.ok(existsSync(join(root, 'accounts', 'cornell-pro')));
+    assert.ok(!existsSync(join(root, 'accounts', 'cornell')));
+
+    const info = JSON.parse(readFileSync(join(root, 'accounts-info.json'), 'utf8'));
+    assert.equal(info.cornell, undefined);
+    assert.equal(info['cornell-pro'].email, 'cornell@example.com');
+
+    const state = JSON.parse(readFileSync(join(root, 'state.json'), 'utf8'));
+    assert.equal(state.accounts.cornell, undefined);
+    assert.equal(state.accounts['cornell-pro'].cooldown_reason, 'rate_limit');
+
+    const cfg = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'));
+    assert.equal(cfg.accountProxies.cornell, undefined);
+    assert.equal(cfg.accountProxies['cornell-pro'], 'http://127.0.0.1:19091');
+
+    assert.ok(!existsSync(join(root, 'usage', 'cornell.json')));
+    const migratedUsage = JSON.parse(readFileSync(join(root, 'usage', 'cornell-pro.json'), 'utf8'));
+    assert.equal(migratedUsage.five_hour, 42);
+    assert.equal(migratedUsage.transcript_path, expectedNewTranscript);
+    assert.ok(!existsSync(join(root, 'usage', 'cornell.auth-error.json')));
+    assert.equal(JSON.parse(readFileSync(join(root, 'usage', 'cornell-pro.auth-error.json'), 'utf8')).error, 'account_on_hold');
+
+    const origins = JSON.parse(readFileSync(join(root, 'session-origins.json'), 'utf8'));
+    assert.equal(origins['sess-1'], 'cornell-pro');
+    assert.equal(origins['sess-2'], 'judge');
+
+    const globalLast = JSON.parse(readFileSync(join(root, 'last-session.json'), 'utf8'));
+    assert.equal(globalLast.account, 'cornell-pro');
+    assert.equal(globalLast.transcript_path, expectedNewTranscript);
+    assert.ok(!existsSync(join(root, 'last-session', 'cornell.json')));
+    const perAccountLast = JSON.parse(readFileSync(join(root, 'last-session', 'cornell-pro.json'), 'utf8'));
+    assert.equal(perAccountLast.account, 'cornell-pro');
+    assert.equal(perAccountLast.transcript_path, expectedNewTranscript);
+
+    if (process.platform === 'darwin') {
+      const oldHash = createHash('sha256').update(join(root, 'accounts', 'cornell')).digest('hex').slice(0, 8);
+      const newHash = createHash('sha256').update(join(root, 'accounts', 'cornell-pro')).digest('hex').slice(0, 8);
+      const services = readdirSync(env.FAKE_KEYCHAIN_DIR)
+        .filter(file => file.endsWith('.json'))
+        .map(file => Buffer.from(file.replace(/\.json$/, ''), 'hex').toString());
+      assert.ok(!services.some(s => s.endsWith(oldHash)), `old keychain item should be removed: ${services.join(', ')}`);
+      assert.ok(services.some(s => s === `Claude Code-${newHash}`), `new keychain item missing: ${services.join(', ')}`);
+      assert.ok(!existsSync(join(root, 'accounts', 'cornell-pro', '.credentials.json')),
+        'macOS rename must not leak Keychain store into plaintext .credentials.json');
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('usage --json reports per-account errors without exiting non-zero on partial failure', () => {
+  const { dir, env } = makeEnv();
+  const bin = join(dir, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const security = join(bin, 'security');
+  writeFileSync(security, '#!/usr/bin/env node\nprocess.exit(1);\n', { mode: 0o755 });
+  const curl = join(bin, 'curl');
+  writeFileSync(curl, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const url = args[args.length - 1];
+let dataFile = '';
+const headers = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--data') dataFile = String(args[i + 1]).replace(/^@/, '');
+  if (args[i] === '-H' && String(args[i + 1]).startsWith('@')) {
+    headers.push(fs.readFileSync(String(args[i + 1]).slice(1), 'utf8'));
+  }
+}
+if (url.endsWith('/v1/oauth/token')) {
+  const body = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+  if (body.refresh_token === 'hold-refresh') {
+    process.stdout.write(JSON.stringify({ error: 'account_on_hold', error_description: 'account_on_hold' }));
+  } else process.exit(2);
+} else if (url.endsWith('/api/oauth/usage')) {
+  if (headers.join('\\n').includes('Bearer ok-access')) {
+    process.stdout.write(JSON.stringify({
+      five_hour: { utilization: 12, resets_at: '2026-12-20T12:00:00Z' },
+      seven_day: { utilization: 34, resets_at: '2026-12-25T12:00:00Z' },
+    }) + '\\n200');
+  } else {
+    process.stdout.write('{"error":"unauthorized"}\\n401');
+  }
+} else process.exit(4);
+`, { mode: 0o755 });
+  chmodSync(curl, 0o755);
+  try {
+    env.PATH = `${bin}:${env.PATH}`;
+    assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'good@example.com' }).status, 0);
+    assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'hold@example.com' }).status, 0);
+    const root = env.CLAUDE_ROSTER_ROOT;
+    writeFileSync(join(root, 'accounts', 'good', '.credentials.json'), JSON.stringify({
+      claudeAiOauth: { accessToken: 'ok-access', refreshToken: 'ok-refresh', expiresAt: Date.now() + 3600_000 },
+    }));
+    writeFileSync(join(root, 'accounts', 'good', '.claude-roster-oauth.json'), JSON.stringify({
+      claudeAiOauth: { accessToken: 'ok-access', refreshToken: 'ok-refresh', expiresAt: Date.now() + 3600_000 },
+    }));
+    writeFileSync(join(root, 'accounts', 'hold', '.credentials.json'), JSON.stringify({
+      claudeAiOauth: { accessToken: 'expired-access', refreshToken: 'hold-refresh', expiresAt: 1 },
+    }));
+    writeFileSync(join(root, 'accounts', 'hold', '.claude-roster-oauth.json'), JSON.stringify({
+      claudeAiOauth: { accessToken: 'expired-access', refreshToken: 'hold-refresh', expiresAt: 1 },
+    }));
+
+    // --json exits 0 and reports per-account ok/error.
+    const jsonRun = run(['usage', '--json'], env);
+    assert.equal(jsonRun.status, 0, jsonRun.stderr + jsonRun.stdout);
+    const rows = JSON.parse(jsonRun.stdout);
+    assert.equal(rows.length, 2);
+    const goodRow = rows.find(r => r.name === 'good');
+    const holdRow = rows.find(r => r.name === 'hold');
+    assert.equal(goodRow.ok, true);
+    assert.equal(goodRow.usage.five_hour, 12);
+    assert.equal(goodRow.error, undefined);
+    assert.equal(holdRow.ok, false);
+    assert.match(holdRow.error, /account_on_hold/);
+
+    // Human-readable output still exits 1 when an account has no usable data.
+    const textRun = run(['usage'], env);
+    assert.equal(textRun.status, 1, textRun.stdout);
+    assert.match(textRun.stdout, /hold →.*account_on_hold/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('every subcommand supports --help and accounts --json reports on_hold status', () => {
+  const { dir, env } = makeEnv();
+  try {
+    for (const sub of ['accounts', 'usage', 'rename', 'remove', 'doctor', 'proxy', 'stats', 'sessions', 'sync', 'dashboard']) {
+      const res = run([sub, '--help'], env);
+      assert.equal(res.status, 0, `${sub} --help failed: ${res.stderr}`);
+      assert.match(res.stdout, /Usage:/i, sub);
+    }
+
+    assert.equal(run(['login'], { ...env, FAKE_EMAIL: 'alice@example.com' }).status, 0);
+    assert.equal(run(['rename', 'alice', 'alice-pro'], env).status, 0);
+    mkdirSync(join(env.CLAUDE_ROSTER_ROOT, 'usage'), { recursive: true });
+    writeFileSync(join(env.CLAUDE_ROSTER_ROOT, 'usage', 'alice-pro.auth-error.json'), JSON.stringify({
+      error: 'account_on_hold', at: Date.now(),
+    }));
+
+    const jsonRes = run(['accounts', '--cached', '--json'], env);
+    assert.equal(jsonRes.status, 0, jsonRes.stderr);
+    const data = JSON.parse(jsonRes.stdout);
+    assert.equal(data.accounts.length, 1);
+    assert.equal(data.accounts[0].name, 'alice-pro');
+    assert.equal(data.accounts[0].display, 'alice-pro');
+    assert.equal(data.accounts[0].status, 'on_hold');
+    assert.equal(data.accounts[0].auth_error, 'account_on_hold');
+
+    const tableRes = run(['accounts', '--cached'], env);
+    assert.equal(tableRes.status, 0, tableRes.stderr);
+    assert.match(tableRes.stdout, /alice-pro!/);
+    assert.match(tableRes.stdout, /on hold/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
