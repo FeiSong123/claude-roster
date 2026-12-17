@@ -1,5 +1,5 @@
 // L2 failover supervisor: hook event watcher, zero-dep PTY limit observer, async usage watchdog, and auto-continue.
-import { existsSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import {
   ensureDir, ensureLauncher, fail, hasWrapper, isFiniteNum, isWin, logEvent, note,
@@ -13,6 +13,7 @@ import {
   detectPtyLimitDialog, hasScriptBin, spawnAccount, stripAnsi,
 } from './config.mjs';
 import { inspectAccount, installHook, isPaidAccount, prepareAccount } from './hooks.mjs';
+import { clearAuthError, classifyAuthError, recordAuthError } from './oauth.mjs';
 import {
   rankAccountCandidates, readUsage, refreshUsage, usageCooldownUntil,
   usageDisplay, usageFile, usageLabel, usageLimited,
@@ -23,8 +24,59 @@ import {
 } from './sessions.mjs';
 import { lastSessionDir, lastSessionFile } from './env.mjs';
 
+const BILLING_TEXT_RE = /billing_past_due|billing_error|payment is past due|settings\/billing|oauth_not_allowed_for_organization|oauth_org_not_allowed/i;
+
+// Claude Code records failed API calls in the transcript as synthetic
+// assistant entries (`isApiErrorMessage: true`), even in headless `-p` runs
+// that exit without a StopFailure hook. Inspect the latest assistant entry
+// written since `sinceMs` and classify it. Returns null when nothing relevant.
+function inspectTranscriptApiError(transcriptPath, sinceMs, minOffset = 0) {
+  if (typeof transcriptPath !== 'string' || !transcriptPath || !existsSync(transcriptPath)) return null;
+  let text;
+  try {
+    const size = statSync(transcriptPath).size;
+    if (size <= minOffset) return null;
+    const start = Math.max(minOffset, size - 64 * 1024);
+    const length = size - start;
+    const buffer = Buffer.alloc(length);
+    const fd = openSync(transcriptPath, 'r');
+    try { readSync(fd, buffer, 0, length, start); } finally { closeSync(fd); }
+    text = buffer.toString('utf8');
+  } catch { return null; }
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; } // also skips a truncated first line
+    if (entry?.type !== 'assistant') continue;
+    if (entry.timestamp !== undefined && entry.timestamp !== null) {
+      const at = typeof entry.timestamp === 'number' ? entry.timestamp : Date.parse(entry.timestamp);
+      if (Number.isFinite(at) && Number.isFinite(sinceMs) && at < sinceMs - 5000) return null;
+    }
+    if (entry.isApiErrorMessage !== true) return null;
+    const errCode = String(entry.apiErrorCode || entry.error || '');
+    const content = entry.message?.content;
+    const body = typeof content === 'string' ? content
+      : Array.isArray(content) ? content.map(part => (typeof part === 'string' ? part : part?.text || '')).join(' ')
+        : '';
+    const combined = `${errCode} ${entry.apiErrorStatus ?? ''} ${body}`;
+    if (BILLING_TEXT_RE.test(combined)) {
+      return { kind: 'billing', detail: 'billing_past_due (403): payment is past due' + (errCode ? ` [${errCode}]` : '') };
+    }
+    if (/account_on_hold/i.test(combined)) return { kind: 'on_hold', detail: 'account_on_hold' };
+    if (/authentication_failed|invalid_grant|invalid_token|cloud_credential_error/i.test(combined)) {
+      return { kind: 'relogin', detail: errCode || 'authentication_failed' };
+    }
+    if (/rate_limit/i.test(combined)) return { kind: 'rate_limit', detail: 'rate_limit' };
+    return null;
+  }
+  return null;
+}
+
 function skipReason(item) {
   switch (item.skip) {
+    case 'billing': return t('payment past due (403)', '订阅欠费 (403)') + (item.authError ? ` — ${item.authError}` : '');
     case 'on-hold': return t('account on hold', '账号已被暂停') + (item.authError ? ` — ${item.authError}` : '');
     case 'auth-error': return t('needs re-login', '需要重新登录') + (item.authError ? ` — ${item.authError}` : '');
     case 'not-paid': return t('no Pro/Max/Ultra subscription', '没有 Pro/Max/Ultra 订阅');
@@ -458,13 +510,26 @@ export function runSupervisor(forwardedArgs) {
       // normal permission/idle prompts so unrelated text cannot false-trigger.
       const limitNotice = !nonLimitNotification && (notificationType === 'rate_limit' ||
         /rate.?limit|usage.?limit|limit reached|5.?hour limit|7.?day limit|weekly limit|hit your .*limit|limit resets|out of extra usage/i.test(notificationText));
-      const switchErrors = ['rate_limit', 'billing_error', 'authentication_failed', 'oauth_org_not_allowed', 'account_on_hold', 'cloud_credential_error'];
+      const switchErrors = [
+        'rate_limit', 'billing_error', 'authentication_failed', 'oauth_org_not_allowed',
+        'oauth_not_allowed_for_organization', 'account_on_hold', 'cloud_credential_error',
+      ];
+      const failureDetail = [event.error_details, event.message]
+        .map(value => (typeof value === 'string' ? value : value ? JSON.stringify(value) : ''))
+        .filter(Boolean).join(' ');
+      // A generic 403 permission_error is only an account problem when its
+      // details point at billing / org policy / hold / auth.
+      const accountPermissionError = event.error === 'permission_error' &&
+        /billing|payment|past due|organization|oauth_org|account_on_hold|on.?hold|authenticat|invalid_grant|invalid_token|credential/i.test(failureDetail);
       if (event.hook_event_name === 'Notification' && !event.agent_id && limitNotice) {
         setPending({ ...event, reason: '限额错误', completed: false });
-      } else if (event.hook_event_name === 'StopFailure' && switchErrors.includes(event.error) && !event.agent_id) {
+      } else if (event.hook_event_name === 'StopFailure' && !event.agent_id &&
+          (switchErrors.includes(event.error) || accountPermissionError)) {
+        const rateLimited = event.error === 'rate_limit';
         setPending({
           ...event,
-          reason: event.error === 'rate_limit' ? '限额错误' : '订阅或登录状态失效',
+          reason: rateLimited ? '限额错误' : '订阅或登录状态失效',
+          ...(rateLimited ? {} : { authErrorDetail: [event.error, failureDetail].filter(Boolean).join(': ') }),
           completed: false,
         });
       } else if (event.hook_event_name === 'Stop' && !event.agent_id) {
@@ -473,6 +538,17 @@ export function runSupervisor(forwardedArgs) {
         if (!pending) {
           consecutiveFailovers = 0;
           ptySuspect = null;
+          // A Stop whose last assistant entry is an API error is not a
+          // success. Otherwise a completed inference turn proves the account
+          // works again (e.g. the user paid the bill), so heal its record.
+          const detected = inspectTranscriptApiError(sourceTranscript || currentTranscriptPath, childStartedAt);
+          if (detected && detected.kind !== 'rate_limit') {
+            setPending({
+              ...event, reason: '订阅或登录状态失效', authErrorDetail: detected.detail, completed: false,
+            });
+          } else if (!detected && currentName) {
+            clearAuthError(currentName);
+          }
         }
         const noBgTasks = !Array.isArray(event.background_tasks) || event.background_tasks.length === 0;
         const noCrons = !Array.isArray(event.session_crons) || event.session_crons.length === 0;
@@ -531,13 +607,17 @@ export function runSupervisor(forwardedArgs) {
       // Unpaid and auth-broken accounts cannot recover by waiting; if every
       // skipped account is one of those (and at least one needs re-login),
       // fail fast with an actionable message instead of looping forever.
-      const unrecoverable = ['not-paid', 'auth-error', 'on-hold'];
+      const unrecoverable = ['not-paid', 'auth-error', 'on-hold', 'billing'];
       if (skipped.length && skipped.every(item => unrecoverable.includes(item.skip)) &&
-          skipped.some(item => item.skip === 'auth-error' || item.skip === 'on-hold')) {
+          skipped.some(item => item.skip !== 'not-paid')) {
         const lines = skipped.map(item => `  - ${item.name}: ${skipReason(item)}`).join('\n');
+        const billingHint = skipped.some(item => item.skip === 'billing')
+          ? t('\nPayment past due: settle it at https://claude.ai/settings/billing, then run login <account> to clear the flag.',
+            '\n订阅欠费：请到 https://claude.ai/settings/billing 处理后运行 login <账号> 清除标记。')
+          : '';
         fail(t(
-          `No usable account:\n${lines}\nRe-authenticate with: ${prog} login <account>   (or inspect: ${prog} accounts)`,
-          `没有可用账号：\n${lines}\n请运行 ${prog} login <账号> 重新登录（或用 ${prog} accounts 查看）`,
+          `No usable account:\n${lines}${billingHint}\nRe-authenticate with: ${prog} login <account>   (or inspect: ${prog} accounts)`,
+          `没有可用账号：\n${lines}${billingHint}\n请运行 ${prog} login <账号> 重新登录（或用 ${prog} accounts 查看）`,
         ));
       }
       const now = Date.now();
@@ -639,6 +719,11 @@ export function runSupervisor(forwardedArgs) {
     });
 
     childStartedAt = Date.now();
+    const spawnTranscriptPath = resume || currentTranscriptPath || null;
+    let spawnTranscriptSize = 0;
+    if (spawnTranscriptPath && existsSync(spawnTranscriptPath)) {
+      try { spawnTranscriptSize = statSync(spawnTranscriptPath).size; } catch { spawnTranscriptSize = 0; }
+    }
     ptyLogPath = ptyEnabled ? join(runDir, `pty-${Date.now()}-${Math.random().toString(16).slice(2, 6)}.log`) : null;
     ptyOffset = 0;
     ptyTail = '';
@@ -676,6 +761,23 @@ export function runSupervisor(forwardedArgs) {
       if (aborting) return finish(143);
       drainEvents();
       if (runDurationMs >= 120_000) quickExitRetries = 0;
+      if (!pending && !interrupted) {
+        // Headless runs (and some interactive failures) exit right after an
+        // API error without any StopFailure hook; the transcript still has it.
+        // Only inspect bytes appended by THIS child so a resumed healthy account
+        // never re-reads the previous account's error entry.
+        const minOffset = (currentTranscriptPath && currentTranscriptPath === spawnTranscriptPath) ? spawnTranscriptSize : 0;
+        const detected = inspectTranscriptApiError(currentTranscriptPath, childStartedAt, minOffset);
+        if (detected) {
+          pending = {
+            reason: detected.kind === 'rate_limit' ? '限额错误' : '订阅或登录状态失效',
+            authErrorDetail: detected.detail,
+            transcript_path: currentTranscriptPath,
+            completed: false,
+          };
+          logEvent({ event: 'transcript_api_error', account: name, kind: detected.kind });
+        }
+      }
       if (!pending) {
         // A launcher/transport failure (the proxy or the network is down)
         // exits non-zero within seconds. Do not end the whole session for
@@ -717,6 +819,18 @@ export function runSupervisor(forwardedArgs) {
       let until;
       if (invalid) {
         until = Date.now() + 30 * 60 * 1000;
+        // Persist the problem so every command (accounts, doctor, selection)
+        // sees it, not only this supervisor's 30-minute cooldown.
+        const detail = event.authErrorDetail ||
+          (typeof event.error_details === 'string' ? event.error_details : '') || event.error ||
+          (event.reason === '订阅已失效' ? 'subscription inactive' : 'auth_error');
+        recordAuthError(name, detail);
+        const kind = classifyAuthError(detail);
+        note(kind === 'billing'
+          ? t(`Account ${name}: payment past due (403); switching. Fix at https://claude.ai/settings/billing`,
+            `账号 ${name} 订阅欠费 (403)，正在切换。请到 https://claude.ai/settings/billing 处理`)
+          : t(`Account ${name}: ${kind === 'on_hold' ? 'on hold' : 'needs re-login'} (${detail}); switching`,
+            `账号 ${name}：${kind === 'on_hold' ? '已暂停' : '需重新登录'}（${detail}），正在切换`));
       } else if (resetUntil) {
         until = resetUntil;
         rateLimitStreak.delete(name);

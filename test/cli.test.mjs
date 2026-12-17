@@ -650,6 +650,20 @@ if (process.env.FAKE_MODE === 'intruder') {
     process.stdout.write("Continuing normal code explanation: " + "x".repeat(700) + "\\n");
   }, 300);
   setTimeout(() => process.exit(0), 1200);
+} else if (process.env.FAKE_MODE === 'billing-transcript') {
+  // Headless -p run on a billing-past-due subscription: Claude Code writes a
+  // synthetic API-error assistant entry and exits 1 without any StopFailure.
+  write({ hook_event_name: 'SessionStart', source: 'startup', session_id: 'sess-a',
+    transcript_path: process.env.FAKE_TRANSCRIPT, _claude_roster_account: 'a' }, 'event-1-start.json');
+  setTimeout(() => {
+    appendFileSync(process.env.FAKE_TRANSCRIPT, '\\n' + JSON.stringify({
+      type: 'assistant', timestamp: new Date().toISOString(), isApiErrorMessage: true,
+      apiErrorStatus: 403, error: 'oauth_not_allowed_for_organization',
+      message: { role: 'assistant', content: [{ type: 'text',
+        text: 'API Error: 403 {"type":"error","error":{"type":"permission_error","message":"Your subscription payment is past due. Update it at https://claude.ai/settings/billing"}}' }] },
+    }) + '\\n');
+    process.exit(1);
+  }, 600);
 } else if (process.env.FAKE_MODE === 'noop') {
   process.exit(0);
 } else {
@@ -1991,6 +2005,135 @@ test('dashboard --once --json reports on_hold and relogin status', () => {
     assert.match(result.stdout, /on hold/);
     assert.match(result.stdout, /re-login/);
     assert.doesNotMatch(result.stdout, /on hold login|re-login login/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('billing (403) auth errors are classified everywhere and survive a 200 usage refresh', () => {
+  const { dir, env } = makeEnv();
+  const bin = join(dir, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'security'), '#!/usr/bin/env node\nprocess.exit(1);\n', { mode: 0o755 });
+  const curl = join(bin, 'curl');
+  // Like Anthropic for a billing-past-due subscription: the usage endpoint
+  // still answers 200 for the account whose inference returns 403.
+  writeFileSync(curl, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const url = args[args.length - 1];
+const headers = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '-H' && String(args[i + 1]).startsWith('@')) headers.push(fs.readFileSync(String(args[i + 1]).slice(1), 'utf8'));
+}
+if (url.endsWith('/api/oauth/usage') && headers.join('\\n').includes('Bearer ok-access')) {
+  process.stdout.write(JSON.stringify({
+    five_hour: { utilization: 12, resets_at: '2026-12-20T12:00:00Z' },
+    seven_day: { utilization: 34, resets_at: '2026-12-25T12:00:00Z' },
+  }) + '\\n200');
+} else if (url.endsWith('/api/oauth/usage')) {
+  process.stdout.write('{"error":"unauthorized"}\\n401');
+} else process.exit(4);
+`, { mode: 0o755 });
+  chmodSync(curl, 0o755);
+  try {
+    env.PATH = `${bin}:${env.PATH}`;
+    const root = env.CLAUDE_ROSTER_ROOT;
+    for (const who of ['good', 'bill', 'org']) {
+      assert.equal(run(['login'], { ...env, FAKE_EMAIL: `${who}@example.com` }).status, 0);
+      const oauth = JSON.stringify({ claudeAiOauth: { accessToken: 'ok-access', refreshToken: 'ok-refresh', expiresAt: Date.now() + 3600_000 } });
+      writeFileSync(join(root, 'accounts', who, '.credentials.json'), oauth);
+      writeFileSync(join(root, 'accounts', who, '.claude-roster-oauth.json'), oauth);
+    }
+    const billError = 'API Error: 403 permission_error: Your subscription payment is past due';
+    const orgError = 'oauth_not_allowed_for_organization';
+    writeAuthError(root, 'bill', billError);
+    writeAuthError(root, 'org', orgError);
+
+    let result = run(['accounts', '--cached', '--json'], env);
+    assert.equal(result.status, 0, result.stderr);
+    let rows = JSON.parse(result.stdout).accounts;
+    assert.deepEqual(rows.map(row => [row.name, row.status]), [['good', 'standby'], ['bill', 'billing'], ['org', 'billing']]);
+    assert.equal(rows[1].auth_error, billError);
+    assert.equal(rows[2].auth_error, orgError);
+
+    result = run(['accounts', '--cached'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /bill!.*billing/);
+    assert.match(result.stdout, /settings\/billing/);
+
+    result = run(['dashboard', '--once', '--json'], env);
+    assert.equal(result.status, 0, result.stderr);
+    rows = JSON.parse(result.stdout).accounts;
+    assert.deepEqual(rows.map(row => [row.name, row.status]), [['good', 'standby'], ['bill', 'billing'], ['org', 'billing']]);
+    assert.equal(rows[1].auth_error, billError);
+
+    // usage: a 200 from /api/oauth/usage must not erase the billing record.
+    result = run(['usage', '--json'], env);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    rows = JSON.parse(result.stdout);
+    const good = rows.find(row => row.name === 'good');
+    const bill = rows.find(row => row.name === 'bill');
+    for (const key of ['name', 'ok', 'usage', 'status', 'auth_error', 'cooldown_until', 'cooldown_reason', 'stale', 'plan', 'active']) {
+      assert.ok(key in bill, `usage --json entry lacks ${key}`);
+    }
+    assert.equal(good.ok, true);
+    assert.equal(good.status, 'standby');
+    assert.equal(good.auth_error, null);
+    assert.equal(good.error, undefined);
+    assert.equal(bill.ok, true);
+    assert.equal(bill.usage.five_hour, 12);
+    assert.equal(bill.status, 'billing');
+    assert.equal(bill.auth_error, billError);
+    assert.equal(rows.find(row => row.name === 'org').status, 'billing');
+    assert.ok(existsSync(join(root, 'usage', 'bill.auth-error.json')), 'billing auth-error must survive usage 200');
+    assert.ok(existsSync(join(root, 'usage', 'org.auth-error.json')));
+
+    result = run(['doctor', '--json'], env);
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    const report = JSON.parse(result.stdout);
+    const doctorBill = report.accounts.find(item => item.name === 'bill');
+    assert.deepEqual({ ...doctorBill.authError, at: null },
+      { error: billError, at: null, kind: 'billing', onHold: false, billing: true });
+    assert.ok(report.issues.some(issue => /bill .*past due.*settings\/billing.*login bill/.test(issue)), JSON.stringify(report.issues));
+    result = run(['doctor'], env);
+    assert.match(result.stdout, /\[bill\].*billing/);
+    assert.match(result.stdout, /auth: billing past due — /);
+
+    // login clears the billing flag.
+    result = run(['login', 'bill'], env);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.ok(!existsSync(join(root, 'usage', 'bill.auth-error.json')));
+    rows = JSON.parse(run(['accounts', '--cached', '--json'], env).stdout).accounts;
+    assert.equal(rows.find(row => row.name === 'bill').status, 'standby');
+
+    // In-session switch warns about billing.
+    const hookEnv = { ...env, CLAUDE_CONFIG_DIR: join(root, 'accounts', 'good') };
+    const reason = JSON.parse(runSession('/roster switch org', hookEnv).stdout).reason;
+    assert.match(reason, /Warning: org has a past-due payment/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('headless run: transcript 403 billing error without StopFailure records auth-error and fails over', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, transcript, fake } = makeFailoverEnv();
+  try {
+    const root = env.CLAUDE_ROSTER_ROOT;
+    writeFreshUsage(root, 'a', 5);
+    writeFreshUsage(root, 'b', 60);
+    const result = run(['run', '-p', 'hello'], { ...env, FAKE_MODE: 'billing-transcript', CLAUDE_ROSTER_CLAUDE_BIN: fake });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    assert.ok(lines[0].startsWith('ACCOUNT=a '), lines.join('\n'));
+    const bLine = lines.find(line => line.startsWith('ACCOUNT=b '));
+    assert.ok(bLine, `expected failover to b; got:\n${lines.join('\n')}`);
+    assert.ok(bLine.includes(`--resume","${transcript}`), bLine);
+    const recorded = JSON.parse(readFileSync(join(root, 'usage', 'a.auth-error.json'), 'utf8'));
+    assert.match(recorded.error, /billing_past_due \(403\): payment is past due \[oauth_not_allowed_for_organization\]/);
+    const rows = JSON.parse(run(['accounts', '--cached', '--json'], env).stdout).accounts;
+    assert.equal(rows.find(row => row.name === 'a').status, 'billing');
+    assert.match(result.stderr + result.stdout, /payment past due \(403\)/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

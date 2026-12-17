@@ -3,7 +3,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureDir, logDir, prog, self, t, writeJsonAtomic } from './env.mjs';
 import { accountAlias, configuredAccounts, resolveAccount } from './state.mjs';
-import { authError, latestLoginState, loginFifo, loginLogFile, loginStateFile, submitLoginCode } from './oauth.mjs';
+import { authError, classifyAuthError, latestLoginState, loginFifo, loginLogFile, loginStateFile, submitLoginCode } from './oauth.mjs';
 
 function runSessionHook() {
   let raw = '';
@@ -263,8 +263,13 @@ Log: ${logFile}`,
       const problem = authError(resolved);
       let warning = '';
       if (problem) {
-        const onHold = /account_on_hold/i.test(String(problem.error || ''));
-        warning = '\n\n' + (onHold
+        const kind = classifyAuthError(problem);
+        warning = '\n\n' + (kind === 'billing'
+          ? t(`Warning: ${displayTarget} has a past-due payment (403 billing); switching to it will fail.
+Settle it at https://claude.ai/settings/billing, then run claude-roster login ${displayTarget}.`,
+`警告：${displayTarget} 订阅欠费（403 付款逾期），切换过去会失败。
+请到 https://claude.ai/settings/billing 处理后运行 claude-roster login ${displayTarget}。`)
+          : kind === 'on_hold'
           ? t(`Warning: ${displayTarget} is currently on hold (subscription expired or restricted); switching to it will likely fail.
 Run claude-roster login ${displayTarget} first if you have restored access.`,
 `警告：${displayTarget} 当前处于受限状态（订阅到期或受限），切换过去很可能失败。

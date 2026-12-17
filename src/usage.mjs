@@ -11,7 +11,7 @@ import {
 } from './state.mjs';
 import { usageProxy } from './config.mjs';
 import {
-  authError, clearAuthError, credentialsFor, forgetKeychain, oauthExpired,
+  authError, classifyAuthError, clearAuthError, credentialsFor, forgetKeychain, oauthExpired,
   refreshOAuth, requestUsage, saveOAuth,
 } from './oauth.mjs';
 import {
@@ -153,9 +153,10 @@ async function rankAccountCandidates(names, { threshold5, threshold7, strategy, 
     const leased = leaseAlive(state.accounts?.[name]?.lease);
     const problem = authError(name);
     if (problem) {
+      const kind = classifyAuthError(problem);
       return {
         name,
-        skip: /account_on_hold/i.test(String(problem.error || '')) ? 'on-hold' : 'auth-error',
+        skip: kind === 'billing' ? 'billing' : kind === 'on_hold' ? 'on-hold' : 'auth-error',
         until: Date.now() + 30 * 60 * 1000,
         leased,
         authError: problem.error,
@@ -192,7 +193,7 @@ async function rankAccountCandidates(names, { threshold5, threshold7, strategy, 
   });
 
   const skipped = checked.filter(item => item.skip);
-  if (skipped.some(item => ['not-paid', 'unknown', 'auth-error', 'on-hold'].includes(item.skip))) {
+  if (skipped.some(item => ['not-paid', 'unknown', 'auth-error', 'on-hold', 'billing'].includes(item.skip))) {
     logEvent({ event: 'accounts_skipped', skipped: skipped.map(item => `${item.name}:${item.skip}`).join(',') });
   }
   return { available, skipped };
@@ -262,7 +263,9 @@ async function refreshUsage(name, maxAgeMs = 0, options = {}) {
       updated_at: now,
       source: 'api',
     });
-    clearAuthError(name);
+    // A 200 here does not prove inference works: billing-past-due (403)
+    // subscriptions still get usage data, so keep a 'billing' record.
+    clearAuthError(name, { preserveBilling: true });
     return true;
   } catch { return false; }
 }

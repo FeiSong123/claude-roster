@@ -13,7 +13,7 @@ import {
 } from './state.mjs';
 import { readConfig, spawnAccount, usageProxy, writeConfig } from './config.mjs';
 import {
-  authError, authErrorFile, clearAuthError, credentialsFor, forgetKeychain,
+  authError, authErrorFile, classifyAuthError, clearAuthError, credentialsFor, forgetKeychain,
   noBrowserBinDir, readCredentialStores, saveOAuth,
 } from './oauth.mjs';
 import { inspectAccount, isPaidAccount, readAuthStatus } from './hooks.mjs';
@@ -150,6 +150,20 @@ export function cmdAccountsBrief() {
   });
 }
 
+// Red `[billing / 403]` / `[on hold]` / `[re-login]` marker for status lines.
+function authStatusMark(problem) {
+  const kind = classifyAuthError(problem);
+  if (!kind) return '';
+  return paint('31', kind === 'billing' ? t(' [billing / 403]', ' [订阅欠费]')
+    : kind === 'on_hold' ? t(' [on hold]', ' [订阅到期/受限]')
+      : t(' [re-login]', ' [需重新登录]'));
+}
+// Plain status-column label for an auth status kind, or null.
+function authStatusLabel(status) {
+  return status === 'billing' ? 'billing' : status === 'on_hold' ? 'on hold' : status === 'relogin' ? 're-login' : null;
+}
+const AUTH_STATUSES = new Set(['billing', 'on_hold', 'relogin']);
+
 export async function cmdStatus() {
   ensureLauncher();
   const statusArgs = process.argv.slice(3);
@@ -170,7 +184,7 @@ export async function cmdStatus() {
       const { usage: usageData, stale, authError: authProblem } = statusUsage(name);
       const usage = usageDisplay(usageData) || paint('33', t('usage unknown', '用量未知'));
       const staleMark = stale ? paint('33', t(` [cache ${usageAge(usageData)}]`, ` [缓存 ${usageAge(usageData)}]`)) : '';
-      const authMark = authProblem ? paint('31', /account_on_hold/i.test(String(authProblem.error || '')) ? t(' [on hold]', ' [订阅到期/受限]') : t(' [re-login]', ' [需重新登录]')) : '';
+      const authMark = authStatusMark(authProblem);
       const cooldown = Number(state.accounts?.[name]?.cooldown_until || 0);
       const cooling = cooldown > Date.now() ? paint('31', t(` [cooldown until ${isoTime(cooldown)}]`, ` [冷却至 ${isoTime(cooldown)}]`)) : '';
       const leased = leaseAlive(state.accounts?.[name]?.lease) ? paint('32', t(' [in use]', ' [使用中]')) : '';
@@ -195,7 +209,7 @@ export async function cmdStatus() {
       const { usage: usageData, stale, authError: authProblem } = statusUsage(name);
       const usage = usageDisplay(usageData) || paint('33', t('usage unknown', '用量未知'));
       const staleMark = stale ? paint('33', t(` [cache ${usageAge(usageData)}]`, ` [缓存 ${usageAge(usageData)}]`)) : '';
-      const authMark = authProblem ? paint('31', /account_on_hold/i.test(String(authProblem.error || '')) ? t(' [on hold]', ' [订阅到期/受限]') : t(' [re-login]', ' [需重新登录]')) : '';
+      const authMark = authStatusMark(authProblem);
       const cooldown = Number(state.accounts?.[name]?.cooldown_until || 0);
       const cooling = cooldown > Date.now() ? paint('31', t(` [cooldown until ${isoTime(cooldown)}]`, ` [冷却至 ${isoTime(cooldown)}]`)) : '';
       const leased = leaseAlive(state.accounts?.[name]?.lease) ? paint('32', t(' [in use]', ' [使用中]')) : '';
@@ -246,10 +260,8 @@ export async function cmdAccounts(cmd) {
       : (prefix && (prefixCounts.get(prefix) || 0) > 1 ? name : (meta.prefix || meta.email || name));
     const until = Number(state.accounts?.[name]?.cooldown_until || 0);
     const active = leaseAlive(state.accounts?.[name]?.lease);
-    const onHold = !!authProblem && /account_on_hold/i.test(String(authProblem.error || ''));
-    const statusKind = authProblem ? (onHold ? 'on_hold' : 'relogin')
-      : until > Date.now() ? 'cooldown'
-      : active ? 'active' : 'standby';
+    const statusKind = classifyAuthError(authProblem)
+      || (until > Date.now() ? 'cooldown' : active ? 'active' : 'standby');
     return {
       name,
       display: baseName,
@@ -285,10 +297,9 @@ export async function cmdAccounts(cmd) {
       const label = baseLabel + (row.auth_error ? '!' : row.stale ? '*' : '');
       if (row.stale) staleRows.push(`${baseLabel} ${row.usage_age}`);
       if (row.auth_error) authRows.push(baseLabel);
-      const statePlain = row.status === 'on_hold' ? 'on hold'
-        : row.status === 'relogin' ? 're-login'
-        : row.cooldown_until ? `cooldown ${isoTime(row.cooldown_until)}`
-        : row.active ? 'active' : 'standby';
+      const statePlain = authStatusLabel(row.status)
+        || (row.cooldown_until ? `cooldown ${isoTime(row.cooldown_until)}`
+        : row.active ? 'active' : 'standby');
       const stateLabel = (row.auth_error || row.cooldown_until) ? paint('31', statePlain)
         : row.active ? paint('32', statePlain) : paint('90', statePlain);
       const reset5 = fmtReset(row.five_hour_reset_at);
@@ -302,7 +313,21 @@ export async function cmdAccounts(cmd) {
       );
     });
     if (staleRows.length) console.log(t(`\n* usage cache older than 24h: ${staleRows.join(', ')}`, `\n* 用量缓存超过 24 小时：${staleRows.join('，')}`));
-    if (authRows.length) console.log(t(`\n! sign-in expired: ${authRows.join(', ')}; run claude-roster login <account>`, `\n! 登录已失效：${authRows.join('，')}；运行 claude-roster login <账号>`));
+    if (authRows.length) {
+      const byKind = kind => rows.filter(row => row.status === kind).map(row => String(row.display).slice(0, 19));
+      const billing = byKind('billing');
+      const onHold = byKind('on_hold');
+      const relogin = byKind('relogin');
+      if (billing.length) console.log(t(
+        `\n! billing: ${billing.join(', ')} — payment past due (403); settle it at https://claude.ai/settings/billing, then run ${prog} login <account> (or ${prog} remove <account>)`,
+        `\n! 订阅欠费：${billing.join('，')} —— 付款逾期 (403)；请到 https://claude.ai/settings/billing 处理后运行 ${prog} login <账号>（或 ${prog} remove <账号>）`));
+      if (onHold.length) console.log(t(
+        `\n! on hold: ${onHold.join(', ')} — subscription expired/restricted; renew it, then run ${prog} login <account>`,
+        `\n! 订阅到期/受限：${onHold.join('，')}；续订后运行 ${prog} login <账号>`));
+      if (relogin.length) console.log(t(
+        `\n! re-login: ${relogin.join(', ')} — sign-in expired; run ${prog} login <account>`,
+        `\n! 需重新登录：${relogin.join('，')}；运行 ${prog} login <账号>`));
+    }
     const cooled = rows.filter(row => row.cooldown_until).length;
     if (cooled) console.log(t(`\n${cooled}/${rows.length} accounts cooling down`, `\n${cooled}/${rows.length} 个账号在冷却中`));
   }
@@ -330,9 +355,8 @@ export function cmdDashboard() {
       const usage = usageData || {};
       const until = Number(state.accounts?.[name]?.cooldown_until || 0);
       const active = leaseAlive(state.accounts?.[name]?.lease);
-      const onHold = !!authProblem && /account_on_hold/i.test(String(authProblem.error || ''));
-      const status = authProblem ? (onHold ? 'on_hold' : 'relogin')
-        : until > Date.now() ? 'cooldown' : active ? 'active' : 'standby';
+      const status = classifyAuthError(authProblem)
+        || (until > Date.now() ? 'cooldown' : active ? 'active' : 'standby');
       return {
         name,
         who: meta.prefix || meta.email || name,
@@ -371,10 +395,9 @@ export function cmdDashboard() {
       const week = cell(row.usage, 'seven_day', 'seven_day_reset_at');
       let status = row.status === 'active' ? paint('32', 'active')
         : row.status === 'standby' ? paint('90', 'standby')
-          : row.status === 'on_hold' ? paint('31', 'on hold')
-            : row.status === 'relogin' ? paint('31', 're-login')
-              : paint('31', row.status);
-      const authStatus = row.status === 'on_hold' || row.status === 'relogin';
+          : AUTH_STATUSES.has(row.status) ? paint('31', authStatusLabel(row.status))
+            : paint('31', row.status);
+      const authStatus = AUTH_STATUSES.has(row.status);
       if (row.cooldown_until && !authStatus) status = paint('31', `cool ↻${resetLabel(Math.floor(row.cooldown_until / 1000))}`);
       if (row.stale) status += paint('33', ' *');
       if (row.auth_error && !authStatus) status += paint('31', ' login');
@@ -390,6 +413,10 @@ export function cmdDashboard() {
       lines.push(t('* usage cache older than 24h', '* 用量缓存超过 24 小时'));
     }
     if (rows.some(row => row.auth_error)) {
+      if (rows.some(row => row.status === 'billing')) {
+        lines.push(t('billing = payment past due (403); settle at https://claude.ai/settings/billing, then claude-roster login <account>',
+          'billing = 订阅欠费 (403)；请到 https://claude.ai/settings/billing 处理后运行 claude-roster login <账号>'));
+      }
       lines.push(t('on hold / re-login = account unavailable; run claude-roster login <account>', 'on hold / re-login = 账号不可用；运行 claude-roster login <账号>'));
     }
     lines.push(t(
@@ -430,12 +457,13 @@ export async function cmdUsage() {
     if (!resolved) fail(t(`Unknown account: ${requested}`, `未知账号: ${requested}`));
     allNames = [resolved];
   }
-  const state = inUse ? readState() : null;
+  const state = readState();
   const currentName = (/[\\/]accounts[\\/]([^\\/]+)$/.exec(process.env.CLAUDE_CONFIG_DIR || '')?.[1]) ||
     process.env.CLAUDE_ROSTER_ACCOUNT_NAME || '';
   const names = inUse
     ? allNames.filter(name => leaseAlive(state.accounts?.[name]?.lease) || name === currentName)
     : allNames;
+  const info = readAccountsInfo();
   const results = [];
   for (let i = 0; i < names.length; i++) {
     if (i > 0) await new Promise(resolve => setTimeout(resolve, 1500));
@@ -444,8 +472,24 @@ export async function cmdUsage() {
     const usage = readUsage(name);
     // A machine-readable report should say which account failed and why instead
     // of only returning ok:false (e.g. pro4: account_on_hold from the token endpoint).
-    const problem = ok ? null : (authError(name)?.error || t('refresh failed', '刷新失败'));
-    results.push(problem ? { name, ok, usage, error: problem } : { name, ok, usage });
+    // A billing auth-error survives a successful refresh (the usage endpoint
+    // still answers 200 for a 403 billing-past-due subscription), so report
+    // the recorded problem whenever it exists.
+    const problem = authError(name);
+    const entry = { name, ok, usage };
+    if (!ok) entry.error = problem?.error || t('refresh failed', '刷新失败');
+    const until = Number(state.accounts?.[name]?.cooldown_until || 0);
+    const cooling = until > Date.now();
+    const active = leaseAlive(state.accounts?.[name]?.lease);
+    const meta = info[name] || {};
+    entry.status = classifyAuthError(problem) || (cooling ? 'cooldown' : active ? 'active' : 'standby');
+    entry.auth_error = problem?.error || null;
+    entry.cooldown_until = cooling ? until : null;
+    entry.cooldown_reason = cooling ? (state.accounts?.[name]?.cooldown_reason || null) : null;
+    entry.stale = !usage && !!readUsage(name, { allowStale: true });
+    entry.plan = meta.plan ? planLabel(meta.plan) : (meta.planLabel || null);
+    entry.active = active;
+    results.push(entry);
   }
   if (printAccounts) {
     for (const item of results) console.log(item.name);
@@ -453,7 +497,8 @@ export async function cmdUsage() {
     console.log(JSON.stringify(results, null, 2));
   } else if (!quiet) {
     for (const item of results) {
-      const detail = item.error ? ` (${item.error})` : '';
+      const detail = item.error ? ` (${item.error})`
+        : item.status === 'billing' ? ` (${t('billing / 403', '订阅欠费')}: ${item.auth_error})` : '';
       console.log(`${item.name} → ${usageDisplay(item.usage) || (item.ok ? t('no usage', '无用量') : t('refresh failed', '刷新失败'))}${detail}`);
     }
   }

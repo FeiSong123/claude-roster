@@ -132,7 +132,6 @@ function installHook(name) {
       !rule.hooks?.some(h => legacyHooks.has(hookScript(h)) || legacyHooks.has(h.command)));
   }
 
-  const stopFailureMatcher = 'rate_limit|billing_error|authentication_failed|oauth_org_not_allowed|account_on_hold|cloud_credential_error';
   const hookEvents = ['StopFailure', 'Stop', 'SessionStart', 'Notification'];
   for (const event of hookEvents) if (!Array.isArray(data.hooks[event])) data.hooks[event] = [];
   // Drop every roster rule (including ones still pointing at the source/npx
@@ -141,7 +140,10 @@ function installHook(name) {
   for (const event of hookEvents) {
     data.hooks[event] = data.hooks[event].filter(rule => !rule.hooks?.some(isRosterHook));
   }
-  data.hooks.StopFailure.push({ matcher: stopFailureMatcher, hooks: hookCommand });
+  // No matcher: Claude Code reports billing / org-policy failures under
+  // several error types (permission_error, oauth_not_allowed_for_organization,
+  // ...). The supervisor filters the payload, so record every StopFailure.
+  data.hooks.StopFailure.push({ hooks: hookCommand });
   data.hooks.Stop.push({ hooks: hookCommand });
   data.hooks.SessionStart.push({ hooks: hookCommand });
   // Claude Code emits rate/usage limits through several notification types and
@@ -205,6 +207,8 @@ function hookStatus(name) {
     const script = hookScript(h);
     return script === rt.hook || legacyHookPattern.test(script || '');
   };
+  // Matchers are irrelevant here: older installs had a narrow StopFailure
+  // matcher, newer ones have none; both count as installed.
   const events = ['StopFailure', 'Stop', 'SessionStart', 'Notification'];
   const missing = events.filter(event =>
     !(Array.isArray(data.hooks?.[event]) && data.hooks[event].some(rule => rule.hooks?.some(isRosterHook))));
