@@ -150,19 +150,20 @@ export function cmdAccountsBrief() {
   });
 }
 
-// Red `[billing / 403]` / `[on hold]` / `[re-login]` marker for status lines.
+// Red `[suspended]` / `[billing / 403]` / `[on hold]` / `[re-login]` marker for status lines.
 function authStatusMark(problem) {
   const kind = classifyAuthError(problem);
   if (!kind) return '';
-  return paint('31', kind === 'billing' ? t(' [billing / 403]', ' [订阅欠费]')
+  return paint('31', kind === 'suspended' ? t(' [suspended]', ' [疑似封号/禁用]')
+    : kind === 'billing' ? t(' [billing / 403]', ' [订阅欠费]')
     : kind === 'on_hold' ? t(' [on hold]', ' [订阅到期/受限]')
       : t(' [re-login]', ' [需重新登录]'));
 }
 // Plain status-column label for an auth status kind, or null.
 function authStatusLabel(status) {
-  return status === 'billing' ? 'billing' : status === 'on_hold' ? 'on hold' : status === 'relogin' ? 're-login' : null;
+  return status === 'suspended' ? 'suspended' : status === 'billing' ? 'billing' : status === 'on_hold' ? 'on hold' : status === 'relogin' ? 're-login' : null;
 }
-const AUTH_STATUSES = new Set(['billing', 'on_hold', 'relogin']);
+const AUTH_STATUSES = new Set(['suspended', 'billing', 'on_hold', 'relogin']);
 
 export async function cmdStatus() {
   ensureLauncher();
@@ -315,9 +316,13 @@ export async function cmdAccounts(cmd) {
     if (staleRows.length) console.log(t(`\n* usage cache older than 24h: ${staleRows.join(', ')}`, `\n* 用量缓存超过 24 小时：${staleRows.join('，')}`));
     if (authRows.length) {
       const byKind = kind => rows.filter(row => row.status === kind).map(row => String(row.display).slice(0, 19));
+      const suspended = byKind('suspended');
       const billing = byKind('billing');
       const onHold = byKind('on_hold');
       const relogin = byKind('relogin');
+      if (suspended.length) console.log(paint('31', t(
+        `\n! suspended: ${suspended.join(', ')} — account disabled/banned; verify at https://claude.ai before retrying login, or remove with ${prog} remove <account>`,
+        `\n! 疑似封号/禁用：${suspended.join('，')} —— 账号被禁用/封禁；请先到 https://claude.ai 确认再尝试登录（不要反复重试），或用 ${prog} remove <账号> 移除`)));
       if (billing.length) console.log(t(
         `\n! billing: ${billing.join(', ')} — payment past due (403); settle it at https://claude.ai/settings/billing, then run ${prog} login <account> (or ${prog} remove <account>)`,
         `\n! 订阅欠费：${billing.join('，')} —— 付款逾期 (403)；请到 https://claude.ai/settings/billing 处理后运行 ${prog} login <账号>（或 ${prog} remove <账号>）`));
@@ -413,11 +418,16 @@ export function cmdDashboard() {
       lines.push(t('* usage cache older than 24h', '* 用量缓存超过 24 小时'));
     }
     if (rows.some(row => row.auth_error)) {
+      if (rows.some(row => row.status === 'suspended')) {
+        lines.push(t('suspended = account disabled/banned; verify at https://claude.ai (do not repeatedly retry login), or claude-roster remove <account>',
+          'suspended = 账号疑似封号/禁用；请到 https://claude.ai 确认（不要反复重试登录），或运行 claude-roster remove <账号>'));
+      }
       if (rows.some(row => row.status === 'billing')) {
         lines.push(t('billing = payment past due (403); settle at https://claude.ai/settings/billing, then claude-roster login <account>',
           'billing = 订阅欠费 (403)；请到 https://claude.ai/settings/billing 处理后运行 claude-roster login <账号>'));
       }
-      lines.push(t('on hold / re-login = account unavailable; run claude-roster login <account>', 'on hold / re-login = 账号不可用；运行 claude-roster login <账号>'));
+      lines.push(t('status: billing / suspended / on hold / re-login = account unavailable; on hold / re-login: run claude-roster login <account>',
+        '状态：billing / suspended / on hold / re-login = 账号不可用；on hold / re-login：运行 claude-roster login <账号>'));
     }
     lines.push(t(
       `${rows.length} accounts · ${cooled} cooling · usage from local cache · ${once ? 'one-shot' : `refresh every ${interval / 1000}s · Ctrl-C to quit`}`,
@@ -472,8 +482,8 @@ export async function cmdUsage() {
     const usage = readUsage(name);
     // A machine-readable report should say which account failed and why instead
     // of only returning ok:false (e.g. pro4: account_on_hold from the token endpoint).
-    // A billing auth-error survives a successful refresh (the usage endpoint
-    // still answers 200 for a 403 billing-past-due subscription), so report
+    // A billing / suspended auth-error survives a successful refresh (the usage
+    // endpoint can still answer 200 for such accounts), so report
     // the recorded problem whenever it exists.
     const problem = authError(name);
     const entry = { name, ok, usage };
@@ -498,7 +508,8 @@ export async function cmdUsage() {
   } else if (!quiet) {
     for (const item of results) {
       const detail = item.error ? ` (${item.error})`
-        : item.status === 'billing' ? ` (${t('billing / 403', '订阅欠费')}: ${item.auth_error})` : '';
+        : item.status === 'billing' ? ` (${t('billing / 403', '订阅欠费')}: ${item.auth_error})`
+          : item.status === 'suspended' ? ` (${t('suspended', '疑似封号/禁用')}: ${item.auth_error})` : '';
       console.log(`${item.name} → ${usageDisplay(item.usage) || (item.ok ? t('no usage', '无用量') : t('refresh failed', '刷新失败'))}${detail}`);
     }
   }

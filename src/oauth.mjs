@@ -71,23 +71,30 @@ function recordAuthError(name, error) {
   try { writeJsonAtomic(authErrorFile(name), { error: String(error || 'auth failed'), at: Date.now() }); } catch { /* ignore */ }
 }
 // Classify a recorded auth problem ({ error } object or raw string).
+//   'suspended' — account / organization disabled, suspended or banned
 //   'billing'  — subscription payment past due / org not allowed for OAuth (403)
 //   'on_hold'  — account_on_hold
 //   'relogin'  — anything else (revoked / missing refresh token, invalid_grant ...)
+const SUSPENDED_ERROR_RE = /account_disabled|account_suspended|account_banned|organization_disabled|organization_suspended|account.{0,20}(?:disabled|suspended|banned|terminated)|organization.{0,20}(?:disabled|suspended|banned)|user.{0,20}(?:disabled|suspended|banned)/i;
 const BILLING_ERROR_RE = /billing_past_due|billing_error|payment is past due|settings\/billing|oauth_not_allowed_for_organization|oauth_org_not_allowed/i;
 function classifyAuthError(problem) {
   if (!problem) return null;
   const text = typeof problem === 'string' ? problem : String(problem.error || '');
   if (!text) return null;
+  if (SUSPENDED_ERROR_RE.test(text)) return 'suspended';
   if (BILLING_ERROR_RE.test(text)) return 'billing';
   if (/account_on_hold/i.test(text)) return 'on_hold';
   return 'relogin';
 }
-// options.preserveBilling: keep a 'billing' record. Anthropic's token and
-// usage endpoints still answer 200 for a 403 billing-past-due subscription,
-// so their success must not erase the only evidence of the problem.
+// options.preserveBilling (alias: preservePersistent): keep 'billing' and
+// 'suspended' records. Anthropic's token and usage endpoints can still answer
+// 200 for a 403 billing-past-due or disabled account, so their success must
+// not erase the only evidence of the problem.
 function clearAuthError(name, options = {}) {
-  if (options.preserveBilling === true && classifyAuthError(authError(name)) === 'billing') return;
+  if (options.preserveBilling === true || options.preservePersistent === true) {
+    const kind = classifyAuthError(authError(name));
+    if (kind === 'billing' || kind === 'suspended') return;
+  }
   try { rmSync(authErrorFile(name), { force: true }); } catch { /* ignore */ }
 }
 function authError(name) {
@@ -371,7 +378,7 @@ async function refreshOAuth(name, staleOAuth) {
         const after = credentialsFor(name);
         if (after?.accessToken && !oauthExpired(after) &&
             after.accessToken !== staleOAuth?.accessToken) return after;
-        if (data?.error && /^(invalid_grant|invalid_token|unauthorized|account_on_hold|access_denied|oauth_org_not_allowed|oauth_not_allowed_for_organization|billing_error|billing_past_due)$/i.test(String(data.error))) {
+        if (data?.error && /^(invalid_grant|invalid_token|unauthorized|account_on_hold|access_denied|oauth_org_not_allowed|oauth_not_allowed_for_organization|billing_error|billing_past_due|account_disabled|account_suspended|account_banned|organization_disabled|organization_suspended)$/i.test(String(data.error))) {
           recordAuthError(name, data.error_description || data.error);
         }
         return null;
@@ -429,7 +436,7 @@ export {
   OAUTH_CLIENT_ID, OAUTH_TOKEN_URL,
   loginLogFile, loginFifo, loginStateFile, latestLoginState, submitLoginCode, noBrowserBinDir,
   keychainServices, fallbackOAuthFile, legacyFallbackOAuthFile,
-  authErrorFile, recordAuthError, clearAuthError, authError, classifyAuthError,
+  authErrorFile, recordAuthError, clearAuthError, authError, classifyAuthError, SUSPENDED_ERROR_RE,
   readFallbackOAuth, writeFallbackOAuth, newerOAuth,
   readCredentialStores, readCredentialStore, credentialsFor, forgetKeychain, saveOAuth,
   claudeUserAgent, curlExec, curlExecAsync, oauthExpired, refreshOAuth, requestUsage,

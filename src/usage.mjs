@@ -156,7 +156,7 @@ async function rankAccountCandidates(names, { threshold5, threshold7, strategy, 
       const kind = classifyAuthError(problem);
       return {
         name,
-        skip: kind === 'billing' ? 'billing' : kind === 'on_hold' ? 'on-hold' : 'auth-error',
+        skip: kind === 'suspended' ? 'suspended' : kind === 'billing' ? 'billing' : kind === 'on_hold' ? 'on-hold' : 'auth-error',
         until: Date.now() + 30 * 60 * 1000,
         leased,
         authError: problem.error,
@@ -193,7 +193,7 @@ async function rankAccountCandidates(names, { threshold5, threshold7, strategy, 
   });
 
   const skipped = checked.filter(item => item.skip);
-  if (skipped.some(item => ['not-paid', 'unknown', 'auth-error', 'on-hold', 'billing'].includes(item.skip))) {
+  if (skipped.some(item => ['not-paid', 'unknown', 'auth-error', 'on-hold', 'billing', 'suspended'].includes(item.skip))) {
     logEvent({ event: 'accounts_skipped', skipped: skipped.map(item => `${item.name}:${item.skip}`).join(',') });
   }
   return { available, skipped };
@@ -264,7 +264,8 @@ async function refreshUsage(name, maxAgeMs = 0, options = {}) {
       source: 'api',
     });
     // A 200 here does not prove inference works: billing-past-due (403)
-    // subscriptions still get usage data, so keep a 'billing' record.
+    // subscriptions (and disabled accounts) still get usage data, so keep
+    // 'billing' / 'suspended' records.
     clearAuthError(name, { preserveBilling: true });
     return true;
   } catch { return false; }

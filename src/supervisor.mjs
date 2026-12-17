@@ -13,7 +13,7 @@ import {
   detectPtyLimitDialog, hasScriptBin, spawnAccount, stripAnsi,
 } from './config.mjs';
 import { inspectAccount, installHook, isPaidAccount, prepareAccount } from './hooks.mjs';
-import { clearAuthError, classifyAuthError, recordAuthError } from './oauth.mjs';
+import { SUSPENDED_ERROR_RE, clearAuthError, classifyAuthError, recordAuthError } from './oauth.mjs';
 import {
   rankAccountCandidates, readUsage, refreshUsage, usageCooldownUntil,
   usageDisplay, usageFile, usageLabel, usageLimited,
@@ -61,6 +61,9 @@ function inspectTranscriptApiError(transcriptPath, sinceMs, minOffset = 0) {
       : Array.isArray(content) ? content.map(part => (typeof part === 'string' ? part : part?.text || '')).join(' ')
         : '';
     const combined = `${errCode} ${entry.apiErrorStatus ?? ''} ${body}`;
+    if (SUSPENDED_ERROR_RE.test(combined)) {
+      return { kind: 'suspended', detail: 'account_suspended: ' + (errCode || body.slice(0, 140) || 'account disabled/suspended') };
+    }
     if (BILLING_TEXT_RE.test(combined)) {
       return { kind: 'billing', detail: 'billing_past_due (403): payment is past due' + (errCode ? ` [${errCode}]` : '') };
     }
@@ -76,6 +79,7 @@ function inspectTranscriptApiError(transcriptPath, sinceMs, minOffset = 0) {
 
 function skipReason(item) {
   switch (item.skip) {
+    case 'suspended': return t('account suspended/disabled', '账号疑似封号/禁用') + (item.authError ? ` — ${item.authError}` : '');
     case 'billing': return t('payment past due (403)', '订阅欠费 (403)') + (item.authError ? ` — ${item.authError}` : '');
     case 'on-hold': return t('account on hold', '账号已被暂停') + (item.authError ? ` — ${item.authError}` : '');
     case 'auth-error': return t('needs re-login', '需要重新登录') + (item.authError ? ` — ${item.authError}` : '');
@@ -517,6 +521,9 @@ export function runSupervisor(forwardedArgs) {
       const failureDetail = [event.error_details, event.message]
         .map(value => (typeof value === 'string' ? value : value ? JSON.stringify(value) : ''))
         .filter(Boolean).join(' ');
+      // Disabled / suspended / banned accounts: Claude Code may report them
+      // under any error code, so match the error and its details directly.
+      const suspendedError = SUSPENDED_ERROR_RE.test(`${event.error || ''} ${failureDetail}`);
       // A generic 403 permission_error is only an account problem when its
       // details point at billing / org policy / hold / auth.
       const accountPermissionError = event.error === 'permission_error' &&
@@ -524,8 +531,8 @@ export function runSupervisor(forwardedArgs) {
       if (event.hook_event_name === 'Notification' && !event.agent_id && limitNotice) {
         setPending({ ...event, reason: '限额错误', completed: false });
       } else if (event.hook_event_name === 'StopFailure' && !event.agent_id &&
-          (switchErrors.includes(event.error) || accountPermissionError)) {
-        const rateLimited = event.error === 'rate_limit';
+          (switchErrors.includes(event.error) || accountPermissionError || suspendedError)) {
+        const rateLimited = event.error === 'rate_limit' && !suspendedError;
         setPending({
           ...event,
           reason: rateLimited ? '限额错误' : '订阅或登录状态失效',
@@ -607,7 +614,7 @@ export function runSupervisor(forwardedArgs) {
       // Unpaid and auth-broken accounts cannot recover by waiting; if every
       // skipped account is one of those (and at least one needs re-login),
       // fail fast with an actionable message instead of looping forever.
-      const unrecoverable = ['not-paid', 'auth-error', 'on-hold', 'billing'];
+      const unrecoverable = ['not-paid', 'auth-error', 'on-hold', 'billing', 'suspended'];
       if (skipped.length && skipped.every(item => unrecoverable.includes(item.skip)) &&
           skipped.some(item => item.skip !== 'not-paid')) {
         const lines = skipped.map(item => `  - ${item.name}: ${skipReason(item)}`).join('\n');
@@ -615,9 +622,13 @@ export function runSupervisor(forwardedArgs) {
           ? t('\nPayment past due: settle it at https://claude.ai/settings/billing, then run login <account> to clear the flag.',
             '\n订阅欠费：请到 https://claude.ai/settings/billing 处理后运行 login <账号> 清除标记。')
           : '';
+        const suspendedHint = skipped.some(item => item.skip === 'suspended')
+          ? t(`\nSuspended/disabled account: verify at https://claude.ai (do not repeatedly retry login); if confirmed banned, remove it with ${prog} remove <account>.`,
+            `\n账号疑似封号/禁用：请到 https://claude.ai 确认（不要反复重试登录）；确认被封后可用 ${prog} remove <账号> 移除。`)
+          : '';
         fail(t(
-          `No usable account:\n${lines}${billingHint}\nRe-authenticate with: ${prog} login <account>   (or inspect: ${prog} accounts)`,
-          `没有可用账号：\n${lines}${billingHint}\n请运行 ${prog} login <账号> 重新登录（或用 ${prog} accounts 查看）`,
+          `No usable account:\n${lines}${billingHint}${suspendedHint}\nRe-authenticate with: ${prog} login <account>   (or inspect: ${prog} accounts)`,
+          `没有可用账号：\n${lines}${billingHint}${suspendedHint}\n请运行 ${prog} login <账号> 重新登录（或用 ${prog} accounts 查看）`,
         ));
       }
       const now = Date.now();
@@ -826,7 +837,10 @@ export function runSupervisor(forwardedArgs) {
           (event.reason === '订阅已失效' ? 'subscription inactive' : 'auth_error');
         recordAuthError(name, detail);
         const kind = classifyAuthError(detail);
-        note(kind === 'billing'
+        note(kind === 'suspended'
+          ? t(`Account ${name}: suspended/disabled (${detail}); switching. Verify at https://claude.ai — do not repeatedly retry login; if confirmed banned, remove it: ${prog} remove ${name}`,
+            `账号 ${name} 疑似封号/禁用（${detail}），正在切换。请到 https://claude.ai 确认，不要反复重试登录；确认被封后可运行 ${prog} remove ${name} 移除`)
+          : kind === 'billing'
           ? t(`Account ${name}: payment past due (403); switching. Fix at https://claude.ai/settings/billing`,
             `账号 ${name} 订阅欠费 (403)，正在切换。请到 https://claude.ai/settings/billing 处理`)
           : t(`Account ${name}: ${kind === 'on_hold' ? 'on hold' : 'needs re-login'} (${detail}); switching`,

@@ -264,7 +264,12 @@ Log: ${logFile}`,
       let warning = '';
       if (problem) {
         const kind = classifyAuthError(problem);
-        warning = '\n\n' + (kind === 'billing'
+        warning = '\n\n' + (kind === 'suspended'
+          ? t(`Warning: ${displayTarget} appears suspended/disabled (account disabled or banned); switching to it will fail.
+Verify the account at https://claude.ai — do not repeatedly retry login. If it is confirmed banned, remove it: claude-roster remove ${displayTarget}.`,
+`警告：${displayTarget} 疑似封号/禁用（账号被禁用或封禁），切换过去会失败。
+请到 https://claude.ai 确认账号状态，不要反复重试登录；确认被封后可运行 claude-roster remove ${displayTarget} 移除。`)
+          : kind === 'billing'
           ? t(`Warning: ${displayTarget} has a past-due payment (403 billing); switching to it will fail.
 Settle it at https://claude.ai/settings/billing, then run claude-roster login ${displayTarget}.`,
 `警告：${displayTarget} 订阅欠费（403 付款逾期），切换过去会失败。

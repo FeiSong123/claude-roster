@@ -46,8 +46,8 @@ export function showSubcommandHelp(cmd) {
       `Usage: ${prog} prepare [cwd]\n\nPre-seed project trust, onboarding, and bypass settings across all accounts.`,
       `用法: ${prog} prepare [目录]\n\n为所有账号预置指定目录的 trust、onboarding 与 bypass 状态。`),
     doctor: t(
-      `Usage: ${prog} doctor [--fix] [--json]\n\nVerify proxies, accounts, credentials (incl. on-hold / re-login), and hooks; pass --fix to auto-repair, --json for machine-readable output.`,
-      `用法: ${prog} doctor [--fix] [--json]\n\n检查代理、账号、凭证（含暂停/需重新登录）与 hooks；加 --fix 自动修复，--json 输出机器可读结果。`),
+      `Usage: ${prog} doctor [--fix] [--json]\n\nVerify proxies, accounts, credentials (incl. suspended / billing / on-hold / re-login), and hooks; pass --fix to auto-repair, --json for machine-readable output.`,
+      `用法: ${prog} doctor [--fix] [--json]\n\n检查代理、账号、凭证（含封号/欠费/暂停/需重新登录）与 hooks；加 --fix 自动修复，--json 输出机器可读结果。`),
     log: t(
       `Usage: ${prog} log [-n N] [--json]\n\nShow recent switch, cooldown, and selection events.`,
       `用法: ${prog} log [-n 条数] [--json]\n\n查看最近的选号、冷却与切号日志。`),

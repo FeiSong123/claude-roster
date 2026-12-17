@@ -173,12 +173,13 @@ export async function cmdDoctor() {
     const authKind = classifyAuthError(problem);
     const onHold = authKind === 'on_hold';
     const billing = authKind === 'billing';
+    const suspended = authKind === 'suspended';
     const accountIssues = [];
     const addIssue = message => { accountIssues.push(message); issues.push(message); };
     const parts = [];
     parts.push(status ? (status.loggedIn ? `${status.email || t('(no email)', '(无邮箱)')} (${planLabel(status.planTier || status.subscriptionType)})` : t('not signed in', '未登录')) : t('unverified', '无法核实'));
     parts.push(usage ? usage : t('no usage cache', '无用量缓存'));
-    if (problem) parts.push(billing ? t('billing', '订阅欠费') : onHold ? t('on hold', '已暂停') : t('re-login', '需重新登录'));
+    if (problem) parts.push(suspended ? t('suspended', '疑似封号/禁用') : billing ? t('billing', '订阅欠费') : onHold ? t('on hold', '已暂停') : t('re-login', '需重新登录'));
     if (cooldown > Date.now()) parts.push(t(`cooldown until ${isoTime(cooldown)}`, `冷却至 ${isoTime(cooldown)}`));
     if (inUse) parts.push(t('in use', '使用中'));
     say(`[${alias}] ${parts.join(' | ')}`);
@@ -191,9 +192,12 @@ export async function cmdDoctor() {
     let credentials = oauth?.accessToken ? 'ok' : 'missing';
     if (problem) {
       const since = problem.at ? ` @ ${isoTime(Number(problem.at))}` : '';
-      say(t(`  auth: ${billing ? 'billing past due' : onHold ? 'account on hold' : 'refresh failed'} — ${problem.error}${since}`,
-        `  auth: ${billing ? '订阅欠费' : onHold ? '账号已暂停' : '刷新失败'} — ${problem.error}${since}`));
-      addIssue(billing
+      say(t(`  auth: ${suspended ? 'account disabled/suspended' : billing ? 'billing past due' : onHold ? 'account on hold' : 'refresh failed'} — ${problem.error}${since}`,
+        `  auth: ${suspended ? '账号疑似封号/禁用' : billing ? '订阅欠费' : onHold ? '账号已暂停' : '刷新失败'} — ${problem.error}${since}`));
+      addIssue(suspended
+        ? t(`${alias} appears suspended/disabled: verify at https://claude.ai (do not repeatedly retry login), or run ${prog} remove ${name}`,
+          `${alias} 疑似封号/禁用：请到 https://claude.ai 确认（不要反复重试登录），或运行 ${prog} remove ${name}`)
+        : billing
         ? t(`${alias} payment past due (403): settle it at https://claude.ai/settings/billing, then run ${prog} login ${name}, or remove it with ${prog} remove ${name}`,
           `${alias} 订阅欠费 (403)：请到 https://claude.ai/settings/billing 处理后运行 ${prog} login ${name}，或用 ${prog} remove ${name} 移除`)
         : onHold
@@ -223,7 +227,7 @@ export async function cmdDoctor() {
       paid: status ? isPaidAccount(status) : null,
       hooks: hooks.ok ? 'ok' : { missing: hooks.missing },
       credentials,
-      authError: problem ? { error: problem.error, at: problem.at || null, kind: authKind, onHold, billing } : null,
+      authError: problem ? { error: problem.error, at: problem.at || null, kind: authKind, onHold, billing, suspended } : null,
       usage: rawUsage,
       cooldownUntil: cooldown > Date.now() ? cooldown : null,
       inUse,

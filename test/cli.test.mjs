@@ -664,6 +664,19 @@ if (process.env.FAKE_MODE === 'intruder') {
     }) + '\\n');
     process.exit(1);
   }, 600);
+} else if (process.env.FAKE_MODE === 'suspended-transcript') {
+  // Headless -p run on a disabled account: synthetic API-error entry, no StopFailure.
+  write({ hook_event_name: 'SessionStart', source: 'startup', session_id: 'sess-a',
+    transcript_path: process.env.FAKE_TRANSCRIPT, _claude_roster_account: 'a' }, 'event-1-start.json');
+  setTimeout(() => {
+    appendFileSync(process.env.FAKE_TRANSCRIPT, '\\n' + JSON.stringify({
+      type: 'assistant', timestamp: new Date().toISOString(), isApiErrorMessage: true,
+      apiErrorStatus: 403, error: 'account_suspended',
+      message: { role: 'assistant', content: [{ type: 'text',
+        text: 'API Error: 403 {"type":"error","error":{"type":"permission_error","message":"This account has been suspended."}}' }] },
+    }) + '\\n');
+    process.exit(1);
+  }, 600);
 } else if (process.env.FAKE_MODE === 'noop') {
   process.exit(0);
 } else {
@@ -2094,7 +2107,7 @@ if (url.endsWith('/api/oauth/usage') && headers.join('\\n').includes('Bearer ok-
     const report = JSON.parse(result.stdout);
     const doctorBill = report.accounts.find(item => item.name === 'bill');
     assert.deepEqual({ ...doctorBill.authError, at: null },
-      { error: billError, at: null, kind: 'billing', onHold: false, billing: true });
+      { error: billError, at: null, kind: 'billing', onHold: false, billing: true, suspended: false });
     assert.ok(report.issues.some(issue => /bill .*past due.*settings\/billing.*login bill/.test(issue)), JSON.stringify(report.issues));
     result = run(['doctor'], env);
     assert.match(result.stdout, /\[bill\].*billing/);
@@ -2134,6 +2147,161 @@ test('headless run: transcript 403 billing error without StopFailure records aut
     const rows = JSON.parse(run(['accounts', '--cached', '--json'], env).stdout).accounts;
     assert.equal(rows.find(row => row.name === 'a').status, 'billing');
     assert.match(result.stderr + result.stdout, /payment past due \(403\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('suspended (disabled/banned) auth errors are classified everywhere and survive a 200 usage refresh', () => {
+  const { dir, env } = makeEnv();
+  const bin = join(dir, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'security'), '#!/usr/bin/env node\nprocess.exit(1);\n', { mode: 0o755 });
+  const curl = join(bin, 'curl');
+  writeFileSync(curl, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const url = args[args.length - 1];
+const headers = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '-H' && String(args[i + 1]).startsWith('@')) headers.push(fs.readFileSync(String(args[i + 1]).slice(1), 'utf8'));
+}
+if (url.endsWith('/api/oauth/usage') && headers.join('\\n').includes('Bearer ok-access')) {
+  process.stdout.write(JSON.stringify({
+    five_hour: { utilization: 12, resets_at: '2026-12-20T12:00:00Z' },
+    seven_day: { utilization: 34, resets_at: '2026-12-25T12:00:00Z' },
+  }) + '\\n200');
+} else if (url.endsWith('/api/oauth/usage')) {
+  process.stdout.write('{"error":"unauthorized"}\\n401');
+} else process.exit(4);
+`, { mode: 0o755 });
+  chmodSync(curl, 0o755);
+  try {
+    env.PATH = `${bin}:${env.PATH}`;
+    const root = env.CLAUDE_ROSTER_ROOT;
+    for (const who of ['good', 'ban', 'org']) {
+      assert.equal(run(['login'], { ...env, FAKE_EMAIL: `${who}@example.com` }).status, 0);
+      const oauth = JSON.stringify({ claudeAiOauth: { accessToken: 'ok-access', refreshToken: 'ok-refresh', expiresAt: Date.now() + 3600_000 } });
+      writeFileSync(join(root, 'accounts', who, '.credentials.json'), oauth);
+      writeFileSync(join(root, 'accounts', who, '.claude-roster-oauth.json'), oauth);
+    }
+    const banError = 'HTTP 403: {"error":{"type":"account_disabled"}}';
+    // Suspended wins over billing when both patterns appear.
+    const orgError = 'organization_suspended (oauth_not_allowed_for_organization)';
+    writeAuthError(root, 'ban', banError);
+    writeAuthError(root, 'org', orgError);
+    const expected = [['good', 'standby'], ['ban', 'suspended'], ['org', 'suspended']];
+
+    let result = run(['accounts', '--cached', '--json'], env);
+    assert.equal(result.status, 0, result.stderr);
+    let rows = JSON.parse(result.stdout).accounts;
+    assert.deepEqual(rows.map(row => [row.name, row.status]), expected);
+    assert.equal(rows[1].auth_error, banError);
+    assert.equal(rows[2].auth_error, orgError);
+
+    result = run(['accounts', '--cached'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /ban!.*suspended/);
+    assert.match(result.stdout, /! suspended: ban, org — account disabled\/banned; verify at https:\/\/claude\.ai .*remove <account>/);
+
+    result = run(['dashboard', '--once', '--json'], env);
+    assert.equal(result.status, 0, result.stderr);
+    rows = JSON.parse(result.stdout).accounts;
+    assert.deepEqual(rows.map(row => [row.name, row.status]), expected);
+    result = run(['dashboard', '--once'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /suspended = account disabled\/banned/);
+    assert.match(result.stdout, /billing \/ suspended \/ on hold \/ re-login/);
+
+    // usage: a 200 from /api/oauth/usage must not erase the suspended record.
+    result = run(['usage', '--json'], env);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    rows = JSON.parse(result.stdout);
+    const ban = rows.find(row => row.name === 'ban');
+    assert.equal(ban.ok, true);
+    assert.equal(ban.usage.five_hour, 12);
+    assert.equal(ban.status, 'suspended');
+    assert.equal(ban.auth_error, banError);
+    assert.equal(rows.find(row => row.name === 'org').status, 'suspended');
+    assert.equal(rows.find(row => row.name === 'good').status, 'standby');
+    assert.ok(existsSync(join(root, 'usage', 'ban.auth-error.json')), 'suspended auth-error must survive usage 200');
+    assert.ok(existsSync(join(root, 'usage', 'org.auth-error.json')));
+
+    result = run(['doctor', '--json'], env);
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    const report = JSON.parse(result.stdout);
+    const doctorBan = report.accounts.find(item => item.name === 'ban');
+    assert.deepEqual({ ...doctorBan.authError, at: null },
+      { error: banError, at: null, kind: 'suspended', onHold: false, billing: false, suspended: true });
+    assert.equal(report.accounts.find(item => item.name === 'good').authError, null);
+    assert.ok(report.issues.some(issue => /ban appears suspended\/disabled: verify at https:\/\/claude\.ai .*remove ban/.test(issue)), JSON.stringify(report.issues));
+    result = run(['doctor'], env);
+    assert.match(result.stdout, /\[ban\].*suspended/);
+    assert.match(result.stdout, /auth: account disabled\/suspended — /);
+
+    // In-session switch warns about the suspended target.
+    const hookEnv = { ...env, CLAUDE_CONFIG_DIR: join(root, 'accounts', 'good') };
+    const reason = JSON.parse(runSession('/roster switch ban', hookEnv).stdout).reason;
+    assert.match(reason, /Warning: ban appears suspended\/disabled/);
+    assert.match(reason, /https:\/\/claude\.ai/);
+    assert.match(reason, /claude-roster remove ban/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('selection skips a suspended account and fails fast when all are unrecoverable', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, fake } = makeFailoverEnv();
+  try {
+    const root = env.CLAUDE_ROSTER_ROOT;
+    writeFreshUsage(root, 'a', 5);
+    writeFreshUsage(root, 'b', 60);
+    writeAuthError(root, 'a', 'account_disabled');
+    let result = run(['run'], { ...env, FAKE_MODE: 'noop', CLAUDE_ROSTER_CLAUDE_BIN: fake });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    assert.ok(lines[0].startsWith('ACCOUNT=b '), `expected b when a is suspended; got ${lines.join('\n')}`);
+    assert.ok(!lines.some(line => line.startsWith('ACCOUNT=a ')), lines.join('\n'));
+    const events = readFileSync(join(root, 'logs', 'pool.log'), 'utf8');
+    assert.match(events, /accounts_skipped.*a:suspended/);
+
+    rmSync(env.FAKE_LOG, { force: true });
+    writeAuthError(root, 'b', 'organization_suspended');
+    const started = Date.now();
+    result = spawnSync(process.execPath, [cli, 'run'], {
+      env: { ...env, FAKE_MODE: 'noop', CLAUDE_ROSTER_CLAUDE_BIN: fake }, encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(result.signal, null, 'supervisor hung instead of failing fast');
+    assert.notEqual(result.status, 0, result.stderr + result.stdout);
+    assert.ok(Date.now() - started < 30000);
+    const output = result.stderr + result.stdout;
+    assert.match(output, /a: account suspended\/disabled — account_disabled/);
+    assert.match(output, /b: account suspended\/disabled — organization_suspended/);
+    assert.match(output, /verify at https:\/\/claude\.ai/);
+    assert.ok(!existsSync(env.FAKE_LOG), 'no account should have been launched');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('headless run: transcript account_suspended error without StopFailure records auth-error and fails over', { skip: process.platform === 'win32' }, () => {
+  const { dir, env, transcript, fake } = makeFailoverEnv();
+  try {
+    const root = env.CLAUDE_ROSTER_ROOT;
+    writeFreshUsage(root, 'a', 5);
+    writeFreshUsage(root, 'b', 60);
+    const result = run(['run', '-p', 'hello'], { ...env, FAKE_MODE: 'suspended-transcript', CLAUDE_ROSTER_CLAUDE_BIN: fake });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const lines = readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n');
+    assert.ok(lines[0].startsWith('ACCOUNT=a '), lines.join('\n'));
+    const bLine = lines.find(line => line.startsWith('ACCOUNT=b '));
+    assert.ok(bLine, `expected failover to b; got:\n${lines.join('\n')}`);
+    assert.ok(bLine.includes(`--resume","${transcript}`), bLine);
+    const recorded = JSON.parse(readFileSync(join(root, 'usage', 'a.auth-error.json'), 'utf8'));
+    assert.equal(recorded.error, 'account_suspended: account_suspended');
+    const rows = JSON.parse(run(['accounts', '--cached', '--json'], env).stdout).accounts;
+    assert.equal(rows.find(row => row.name === 'a').status, 'suspended');
+    assert.match(result.stderr + result.stdout, /Account a: suspended\/disabled .*https:\/\/claude\.ai/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
