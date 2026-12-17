@@ -12,6 +12,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         node: [18, 20, 22, 24]
+        exclude:
+          # Keep 4-version Node coverage on Ubuntu; run LTS + current on macOS
+          # to avoid free-tier macOS runner queue cancellations.
+          - os: macos-latest
+            node: 18
+          - os: macos-latest
+            node: 22
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
